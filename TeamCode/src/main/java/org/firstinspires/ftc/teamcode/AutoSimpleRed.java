@@ -1,8 +1,10 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.pedropathing.localization.Localizer;
+import com.pedropathing.api.Paths;
+import com.pedropathing.api.PoseFactory;
+import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
-import com.pedropathing.revhub.localizers.PinpointLocalizer;
+import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -15,17 +17,23 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
- * Simple red auto: shoot the preloads, then drive four legs using the Pinpoint odometry.
+ * Simple red auto: shoot the preloads, grab the 4 balls by the wall, shoot them, park.
  *
  *   INIT   gate closed, Pinpoint set up (keep the robot still)
- *   PLAY   1. spin the outtake up to SHOOT_RPM (P + F control, same as GamepadAntiDrive)
- *          2. open the gate; intake/transfer at GATE_OPEN_PAUSE_POWER for GATE_OPEN_PAUSE_S
- *          3. intake/transfer at FEED_POWER for SHOOT_TIME_S (shooting)
- *          4. stop outtake + intake/transfer, close the gate
- *          5. drive LEG 1..4, one after the other
+ *   PLAY   1. SHOOT PRELOADS at START (unchanged):
+ *             spin the outtake up to SHOOT_RPM (P + F control, same as GamepadAntiDrive),
+ *             open the gate, intake/transfer at GATE_OPEN_PAUSE_POWER for GATE_OPEN_PAUSE_S,
+ *             intake/transfer at FEED_POWER for SHOOT_TIME_S, then stop outtake + intake, close the gate
+ *          2. DRIVE START -> APPROACH (turning to PICKUP_HEADING), then straight into PICKUP, intake on
+ *          3. WAIT PICKUP_WAIT_S at PICKUP, intake on
+ *          4. DRIVE PICKUP -> APPROACH (no turning), then -> START (turning back), intake on, outtake spinning up
+ *          5. WAIT SHOOT_SETTLE_S at START, then SHOOT the pickup balls (same steps as 1, SECOND_SHOOT_TIME_S of feeding)
+ *          6. DRIVE START -> END (curve through CONTROL 1 and CONTROL 2), then hold the end
  *
- * Robot facts (motor/servo directions, gate angles, F, P) come from GamepadAntiDrive; the Pinpoint
- * setup (name, pods, offsets, directions) comes from pedro/Constants.localizerConfig.
+ * Every path runs at full Pedro speed, with no time limit.
+ *
+ * Robot facts (servo/mechanism directions, gate angles, F, P) come from GamepadAntiDrive. Driving uses
+ * Pedro: drive motors, Pinpoint and the Foresight tuning all come from pedro/Constants.
  */
 @Autonomous(name = "AutoSimpleRed", group = "Auto")
 public class AutoSimpleRed extends LinearOpMode {
@@ -41,42 +49,38 @@ public class AutoSimpleRed extends LinearOpMode {
     static final double SHOOT_TIME_S = 2.0;          // feeding time after the pause
     static final double FEED_POWER = 1.0;            // intake/transfer power while feeding
 
-    // ---- driving (Pinpoint odometry) ----
-    static final double DRIVE_POWER = 0.3;                 // max drive power, slow on purpose (0..1)
-    static final double MIN_DRIVE_POWER = 0.08;            // floor so it still creeps when close to the target
-    static final double DRIVE_KP = 0.05;                   // power per inch of distance left (slows down near the end)
-    static final double HEADING_KP = 1.0;                  // turn power per radian of heading error (holds the start heading)
-    static final double POSITION_TOLERANCE_IN = 1.0;       // leg is done when this close to its target
-    static final double STRAFE_MULTIPLIER = 1.1;           // extra strafe power, mecanum strafes weaker than it drives
-    static final double LEG_TIMEOUT_BASE_S = 2.0;          // give up on a leg after BASE + PER_INCH * leg length
-    static final double LEG_TIMEOUT_PER_INCH_S = 0.1;      // 0.1 s/in = allows for 10 in/s or faster
-    static final double PAUSE_BETWEEN_LEGS_S = 0.25;
+    // ---- second shot (the 4 pickup balls) ----
+    static final double SECOND_SHOOT_TIME_S = 2.5;   // feeding time for the pickup balls (4 balls vs 3 preloads)
 
-    // Each leg: inches forward (+) / back (-), inches left (+) / right (-).
-    static final double LEG1_FORWARD_IN = 12, LEG1_LEFT_IN = 0;   // straight, PLACEHOLDER
-    static final double LEG2_FORWARD_IN = 0,  LEG2_LEFT_IN = 64;  // left,     PLACEHOLDER
-    static final double LEG3_FORWARD_IN = 100, LEG3_LEFT_IN = 0;   // forward,  PLACEHOLDER
-    static final double LEG4_FORWARD_IN = 0,  LEG4_LEFT_IN = 24;  // left,     PLACEHOLDER
+    // ---- waits ----
+    static final double PICKUP_WAIT_S = 1.0;         // sit at PICKUP with the intake on, so all 4 balls get pulled in
+    static final double SHOOT_SETTLE_S = 0.3;        // sit still at START before opening the gate for the second shot
+    static final double INTAKE_POWER = 1.0;          // intake/transfer power while picking up and driving back
+
+    // ---- points (Pedro field coordinates: inches, heading in degrees) ----
+    static final double START_X = 56,    START_Y = 8,     START_HEADING = 90;   // where the robot sits at PLAY; also where it shoots
+    static final double APPROACH_X = 30, APPROACH_Y = 14;                       // turn here, away from the wall, before going in
+    static final double PICKUP_X = 10,   PICKUP_Y = 9,    PICKUP_HEADING = 180; // the 4 balls by the wall, intake facing the balls
+    // APPROACH and PICKUP are the robot's CENTER. A 16 in robot needs its center ~9 in from a wall to sit there,
+    // and ~12 in from a wall to turn without its corners hitting it. If it stops short of the balls,
+    // lower PICKUP_X / PICKUP_Y 1 in at a time.
+    static final double CONTROL1_X = 60, CONTROL1_Y = 27;                       // bends the START -> END curve (no heading)
+    static final double CONTROL2_X = 11, CONTROL2_Y = 51;                       // bends the START -> END curve (no heading)
+    static final double END_X = 9,       END_Y = 97,      END_HEADING = 180;    // where the auto finishes
+    // on every path the heading turns smoothly from the first point's heading to the last point's heading
 
     // ===================================================
 
-    private DcMotor frontLeft, frontRight, backLeft, backRight;
     private DcMotor intake, transfer;
     private DcMotorEx shooterA;
     private DcMotor shooterB;
     private Servo gate;
-    private Localizer odometry;
-    private double targetX = 0, targetY = 0;               // inches from the start, x = forward, y = left
+    private Follower follower;
     private boolean shooterFaulted = false;
     private String step = "INIT";
 
     @Override
     public void runOpMode() {
-        frontLeft = driveMotor(HardwareNames.FRONT_LEFT, GamepadAntiDrive.FRONT_LEFT_DIRECTION);
-        frontRight = driveMotor(HardwareNames.FRONT_RIGHT, GamepadAntiDrive.FRONT_RIGHT_DIRECTION);
-        backLeft = driveMotor(HardwareNames.BACK_LEFT, GamepadAntiDrive.BACK_LEFT_DIRECTION);
-        backRight = driveMotor(HardwareNames.BACK_RIGHT, GamepadAntiDrive.BACK_RIGHT_DIRECTION);
-
         intake = motor(HardwareNames.INTAKE, GamepadAntiDrive.INTAKE_REVERSED);
         transfer = motor(HardwareNames.TRANSFER, GamepadAntiDrive.TRANSFER_REVERSED);
         shooterA = (DcMotorEx) motor(HardwareNames.SHOOTER_A, GamepadAntiDrive.SHOOTER_A_REVERSED);
@@ -91,64 +95,120 @@ public class AutoSimpleRed extends LinearOpMode {
         gate.setDirection(GamepadAntiDrive.GATE_REVERSED ? Servo.Direction.REVERSE : Servo.Direction.FORWARD);
         closeGate();
 
-        odometry = new PinpointLocalizer(hardwareMap, Constants.localizerConfig);
+        PoseFactory degrees = PoseFactory.degrees();
+        Pose start = degrees.of(START_X, START_Y, START_HEADING);
+        Pose approach = degrees.of(APPROACH_X, APPROACH_Y, PICKUP_HEADING);
+        Pose pickup = degrees.of(PICKUP_X, PICKUP_Y, PICKUP_HEADING);
+        Pose control1 = degrees.of(CONTROL1_X, CONTROL1_Y, 0);
+        Pose control2 = degrees.of(CONTROL2_X, CONTROL2_Y, 0);
+        Pose finish = degrees.of(END_X, END_Y, END_HEADING);
+
+        // to the balls: turn on the way to APPROACH (off the wall), then slide straight in without turning
+        Path toPickup = Paths.path(
+                Paths.line(start, approach).linear(start, approach),
+                Paths.line(approach, pickup).constant(pickup));
+        // back: slide straight out to APPROACH without turning, then turn back on the way to START
+        Path backToShoot = Paths.path(
+                Paths.line(pickup, approach).constant(pickup),
+                Paths.line(approach, start).linear(approach, start));
+        Path toEnd = Paths.curve(start, control1, control2, finish).linear(start, finish);
+
+        follower = Constants.create(hardwareMap);          // drive motors + Pinpoint + Foresight
+        follower.setPose(start);
 
         telemetry.addLine("AutoSimpleRed ready: gate closed. Press PLAY.");
         telemetry.update();
         waitForStart();
-        odometry.setPose(Pose.zero());                     // the start spot is (0, 0), facing forward
+        follower.setPose(start);
 
-        // 1. spin up
-        step = "1 spin up";
+        // 1. shoot the preloads (unchanged)
+        shoot("1 preload", SHOOT_TIME_S);
+
+        // 2. drive to the 4 balls, intake on
+        drive("2 driving to pickup", toPickup, INTAKE_POWER, false);
+
+        // 3. wait at the pickup so all 4 balls get in
+        sitStill("3 picking up", PICKUP_WAIT_S, INTAKE_POWER, false);
+
+        // 4. drive back to the shooting spot, intake on, outtake spinning up on the way
+        drive("4 driving back to shoot", backToShoot, INTAKE_POWER, true);
+
+        // 5. settle, then shoot the pickup balls
+        sitStill("5 settling", SHOOT_SETTLE_S, INTAKE_POWER, true);
+        setFeed(0);
+        shoot("5 second shot", SECOND_SHOOT_TIME_S);
+
+        // 6. drive to the end point and hold it until the auto ends
+        drive("6 driving to end", toEnd, 0, false);
+        step = "DONE, holding the end point";
+        while (opModeIsActive()) {
+            follower.update();
+            showPath();
+        }
+    }
+
+    /**
+     * Shooting sequence, used for the preloads and the pickup balls:
+     * spin up -> open gate + pause intake -> feed for feedTimeS -> stop outtake + intake, close gate.
+     */
+    private void shoot(String name, double feedTimeS) {
+        step = name + ": spin up";
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.seconds() < SPIN_UP_TIMEOUT_S && !shooterFaulted) {
+            follower.update();
             double rpm = updateShooter(true);
             if (Math.abs(SHOOT_RPM - rpm) <= RPM_TOLERANCE) break;
             show();
         }
 
-        // 2. open the gate, pause the intake
-        step = "2 gate open, intake paused";
+        step = name + ": gate open, intake paused";
         openGate();
         timer.reset();
         while (opModeIsActive() && timer.seconds() < GATE_OPEN_PAUSE_S) {
+            follower.update();
             updateShooter(true);
             setFeed(GATE_OPEN_PAUSE_POWER);
             show();
         }
 
-        // 3. feed / shoot
-        step = "3 shooting";
+        step = name + ": shooting";
         timer.reset();
-        while (opModeIsActive() && timer.seconds() < SHOOT_TIME_S) {
+        while (opModeIsActive() && timer.seconds() < feedTimeS) {
+            follower.update();
             updateShooter(true);
             setFeed(FEED_POWER);
             show();
         }
 
-        // 4. stop shooting
-        step = "4 stop outtake + intake";
+        step = name + ": stop outtake + intake";
         updateShooter(false);
         setFeed(0);
         closeGate();
+    }
 
-        // 5. drive the legs
-        step = "5 leg 1";
-        driveLeg(LEG1_FORWARD_IN, LEG1_LEFT_IN);
-        pauseBetweenLegs();
-        step = "5 leg 2";
-        driveLeg(LEG2_FORWARD_IN, LEG2_LEFT_IN);
-        pauseBetweenLegs();
-        step = "5 leg 3";
-        driveLeg(LEG3_FORWARD_IN, LEG3_LEFT_IN);
-        pauseBetweenLegs();
-        step = "5 leg 4";
-        driveLeg(LEG4_FORWARD_IN, LEG4_LEFT_IN);
+    /** Follows a path to its end (no time limit). Intake/transfer at intakePower; outtake on or off the whole way. */
+    private void drive(String name, Path path, double intakePower, boolean outtakeOn) {
+        step = name;
+        follower.follow(path);
+        while (opModeIsActive()) {
+            follower.update();
+            updateShooter(outtakeOn);
+            setFeed(intakePower);
+            showPath();
+            if (follower.atParametricEnd()) break;
+        }
+    }
 
-        step = "DONE";
-        stopAll();
-        show();
-        while (opModeIsActive()) idle();
+    /** Sits still (Pedro holds the last point) for seconds, with the intake and outtake set as given. */
+    private void sitStill(String name, double seconds, double intakePower, boolean outtakeOn) {
+        step = name;
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && timer.seconds() < seconds) {
+            follower.update();
+            updateShooter(outtakeOn);
+            setFeed(intakePower);
+            showPath();
+        }
     }
 
     /** P + F speed control on shooterA's encoder; both shooter motors get the same power. Returns measured RPM. */
@@ -169,66 +229,11 @@ public class AutoSimpleRed extends LinearOpMode {
         return rpm;
     }
 
-    /**
-     * Drives to the next point with the Pinpoint: forward (+) / back (-) inches, left (+) / right (-) inches,
-     * measured from where the last leg's target was. Holds the start heading the whole time.
-     */
-    private void driveLeg(double forwardIn, double leftIn) {
-        if (!opModeIsActive()) return;
-        targetX += forwardIn;
-        targetY += leftIn;
-
-        double timeout = LEG_TIMEOUT_BASE_S + LEG_TIMEOUT_PER_INCH_S * (Math.abs(forwardIn) + Math.abs(leftIn));
-        ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && timer.seconds() < timeout) {
-            odometry.update();
-            Pose pose = odometry.pose();
-            double errX = targetX - pose.x();
-            double errY = targetY - pose.y();
-            double distance = Math.hypot(errX, errY);
-
-            telemetry.addData("Pose (in, deg)", "x %.1f, y %.1f, heading %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
-            telemetry.addData("Target (in)", "x %.1f, y %.1f, %.1f in to go", targetX, targetY, distance);
-            telemetry.addData("Leg time", "%.1f / %.1f s", timer.seconds(), timeout);
-            show();
-            if (distance < POSITION_TOLERANCE_IN) break;
-
-            // error from the field into the robot's own frame
-            double h = pose.heading();
-            double forwardErr = errX * Math.cos(h) + errY * Math.sin(h);
-            double leftErr = -errX * Math.sin(h) + errY * Math.cos(h);
-
-            double forward = DRIVE_KP * forwardErr;
-            double left = DRIVE_KP * leftErr;
-            double magnitude = Math.hypot(forward, left);
-            double limited = Math.max(MIN_DRIVE_POWER, Math.min(DRIVE_POWER, magnitude));
-            forward *= limited / magnitude;
-            left *= limited / magnitude;
-
-            double headingError = Math.atan2(Math.sin(-h), Math.cos(-h)); // target heading 0, wrapped to +-pi
-            double turn = clamp(-HEADING_KP * headingError, DRIVE_POWER);   // + = clockwise
-
-            setDrive(forward, -left * STRAFE_MULTIPLIER, turn);
-        }
-        setDrive(0, 0, 0);
-    }
-
-    /** Robot-centric mecanum mix, same as GamepadAntiDrive: forward +, strafe + = right, turn + = clockwise. */
-    private void setDrive(double forward, double strafe, double turn) {
-        double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
-        frontLeft.setPower((forward + strafe + turn) / scale);
-        frontRight.setPower((forward - strafe - turn) / scale);
-        backLeft.setPower((forward - strafe + turn) / scale);
-        backRight.setPower((forward + strafe - turn) / scale);
-    }
-
-    private static double clamp(double v, double limit) {
-        return Math.max(-limit, Math.min(limit, v));
-    }
-
-    private void pauseBetweenLegs() {
-        ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && timer.seconds() < PAUSE_BETWEEN_LEGS_S) idle();
+    private void showPath() {
+        Pose pose = follower.pose();
+        telemetry.addData("Pose (in, deg)", "x %.1f, y %.1f, heading %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
+        telemetry.addData("Path", "%.0f%% done, %.1f in left", 100 * follower.completion(), follower.remainingDistance());
+        show();
     }
 
     private void setFeed(double power) {
@@ -245,10 +250,6 @@ public class AutoSimpleRed extends LinearOpMode {
     }
 
     private void stopAll() {
-        frontLeft.setPower(0);
-        frontRight.setPower(0);
-        backLeft.setPower(0);
-        backRight.setPower(0);
         setFeed(0);
         shooterA.setPower(0);
         shooterB.setPower(0);
@@ -258,14 +259,6 @@ public class AutoSimpleRed extends LinearOpMode {
         telemetry.addData("Step", step);
         if (shooterFaulted) telemetry.addLine("OUTTAKE STOPPED: encoder reads backwards");
         telemetry.update();
-    }
-
-    private DcMotor driveMotor(String name, DcMotorSimple.Direction direction) {
-        DcMotor m = hardwareMap.get(DcMotor.class, name);
-        m.setDirection(direction);
-        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        return m;
     }
 
     private DcMotor motor(String name, boolean reversed) {
