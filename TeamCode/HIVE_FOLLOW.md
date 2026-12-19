@@ -208,3 +208,13 @@ follower ended a few inches short the code stopped and replanned forever; it now
 drive (`FINAL APPROACH`) when the straight line is short and clear; (3) a brushed or drifting turn stick latched the
 assist off until the trigger was released; the takeover deadband is now 0.25. Which of these happened on the robot is
 not known: read the "Follow" line if it stalls again.
+
+## Loop freeze fix (2026-12-19, fourth robot run)
+
+Owner report: holding the right trigger moved nothing, stopped manual driving and the manual shot, and the battery
+sagged from 13.5 V to 10 V (12.9 V again once the OpMode stopped). Most likely cause, measured on the Mac, not on the
+hub: the curve search tried 14,641 control-point pushes with 400 samples each, about 110 ms on an M3 and so probably
+seconds on the Control Hub, and it could be re-run every loop. While it ran, nothing in the loop was serviced and the
+flywheel stayed at its last commanded power. Now: 121 pushes, 120 samples, a 60 ms budget (about 2 ms on the Mac),
+planning at most once per 0.3 s, and an "Assist loop" telemetry line with the worst recent loop time and the last
+planning time. If "recent worst" is above about 100 ms on the robot, tell the agent.

@@ -5,8 +5,12 @@ import org.firstinspires.ftc.teamcode.hive.FieldConstants.Point;
 
 /** One Bernstein curve, with the proven polyline retained when no sampled curve is clear. */
 public final class CurveRoute {
-    public static int SAMPLES = 400;
-    public static double PUSH_STEP_IN = 1, MAX_PUSH_IN = 120;
+    // Robot run 2026-12-19: the first search (121 x 121 control pushes, 400 samples each) froze the OpMode loop on the
+    // Control Hub for seconds, so nothing responded while the trigger was held. The search is now coarse and has a
+    // hard time budget; the straight-leg route is the answer when the budget runs out.
+    public static int SAMPLES = 120;
+    public static double PUSH_STEP_IN = 4, MAX_PUSH_IN = 40;
+    public static double TIME_BUDGET_MS = 60;
     public final List<Point> points;
     public final boolean continuous;
     public final double length;
@@ -27,7 +31,7 @@ public final class CurveRoute {
         Point previous = points.get(0);
         if (!avoid.free(previous)) return Double.POSITIVE_INFINITY;
         double length = 0;
-        int samples = Math.max(200,SAMPLES);
+        int samples = Math.max(60,SAMPLES);
         for (int i = 1; i <= samples; i++) {
             Point next = at(points,(double)i/samples);
             if (!avoid.clear(previous,next)) return Double.POSITIVE_INFINITY;
@@ -44,10 +48,12 @@ public final class CurveRoute {
         }
         if (polyline.size()==2) return new CurveRoute(polyline,true,polyLength);
         CurveRoute best = null;
+        long deadline = System.nanoTime() + (long) (TIME_BUDGET_MS * 1e6);
         double cx=(avoid.minX+avoid.maxX)/2, cy=(avoid.minY+avoid.maxY)/2;
         // Independent axis pushes let a curve bend around a corner without forcing its sampled arc through a wall.
         for (double px=0;px<=MAX_PUSH_IN;px+=Math.max(0.5,PUSH_STEP_IN))
             for (double py=0;py<=MAX_PUSH_IN;py+=Math.max(0.5,PUSH_STEP_IN)) {
+                if (System.nanoTime() > deadline) return best==null ? new CurveRoute(polyline,false,polyLength) : best;
                 List<Point> controls = new ArrayList<>(); controls.add(polyline.get(0));
                 for (int i=1;i<polyline.size()-1;i++) {
                     Point p=polyline.get(i);

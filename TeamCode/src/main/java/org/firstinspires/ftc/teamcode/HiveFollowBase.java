@@ -34,7 +34,11 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     // Speed profile (owner 2026-12-19): flat out while far, exponential slow-down into the target.
     public static double BOOST_DISTANCE_IN = 30, SLOWDOWN_TAU_IN = 15, SLOWDOWN_MIN = 0.30;
     public static double TURN_TAKEOVER_DEADBAND = 0.25;
-    public static double ESCAPE_POWER = 0.45, DIRECT_P = 0.08, DIRECT_MIN_POWER = 0.14, FINAL_APPROACH_IN = 8;
+    public static double REPLAN_MIN_S = 0.3;
+    private long lastPlanNanos;
+    private String planNote = "WAIT: replanning";
+    private double planMs, assistMs, assistMaxMs;
+    public static double ESCAPE_POWER = 0.45, DIRECT_P = 0.08, DIRECT_MIN_POWER = 0.22, FINAL_APPROACH_IN = 8;
     public static boolean AUTO_SHOOT_AT_SPOT = true;
     public static double AUTO_SHOOT_RPM_TOLERANCE = 75;
     private boolean autoShootReady;
@@ -134,6 +138,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
 
     @Override protected boolean driveAssist(double forward, double strafe, double turn) {
         boolean ownsDrive = false;
+        long assistStart = System.nanoTime();
         try { ownsDrive = updateAssist(forward, strafe, turn); }
         catch (Exception e) {
             failed = true;
@@ -151,7 +156,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         if (shot != null) telemetry.addData("Shot physics", "range %.1f in, flight %.2f s, lead %.1f deg, %.0f RPM, %s",
                 shot.distance, shot.flightTime, Math.toDegrees(shot.leadRadians), shootRpm(), ShotPhysics.readiness(shot.distance));
         telemetry.addData("Tags seen", camera == null ? "camera missing" : camera.tagsSeen);
+        assistMs = (System.nanoTime() - assistStart) / 1e6;
+        assistMaxMs = Math.max(assistMaxMs * 0.995, assistMs);
         telemetry.addData("Follow", state);
+        telemetry.addData("Assist loop", "%.1f ms now, %.0f ms recent worst, last plan %.1f ms", assistMs, assistMaxMs, planMs);
         telemetry.addData("Reloc", relocalizer.status + "; last: " + lastRelocalization);
         if (follower != null && !failed) {
             Pose p = follower.pose();
@@ -217,13 +225,20 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             return true;
         }
         if (target == null || plannedCell != cell) {
+            // Planning is never retried more than a few times a second, so a route that keeps failing cannot
+            // starve the rest of the loop (driving, flywheel control, shooting).
+            long nowPlan = System.nanoTime();
+            if ((nowPlan - lastPlanNanos) / 1e9 < REPLAN_MIN_S) return manual(planNote);
+            lastPlanNanos = nowPlan;
             cancel();
             avoid = TrussAvoid.forRobot();
             target = ShootingZone.plan(alliance(), cell, here, avoid);
-            if (target == null) return manual("NO CLEAR ROUTE: drive manually into a clear staging area");
+            if (target == null) { planNote = "NO CLEAR ROUTE: drive manually into a clear staging area"; return manual(planNote); }
             plannedCell = cell;
             curveRoute = CurveRoute.plan(target.route, avoid);
-            if (curveRoute == null) return manual("NO CLEAR ROUTE");
+            planMs = (System.nanoTime() - nowPlan) / 1e6;
+            if (curveRoute == null) { planNote = "NO CLEAR ROUTE"; return manual(planNote); }
+            planNote = "WAIT: replanning";
             segment = 1;
             startSegment(current);
         }
