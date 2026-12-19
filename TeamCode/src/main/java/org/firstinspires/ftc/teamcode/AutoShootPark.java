@@ -101,7 +101,7 @@ public class AutoShootPark extends LinearOpMode {
         drive("2 driving to end", toEnd, 0, false);
         step = "DONE, holding the end point";
         while (opModeIsActive()) {
-            follower.update();
+            follower.update(); PoseStorage.save(follower.pose());
             showPath();
         }
     }
@@ -114,7 +114,7 @@ public class AutoShootPark extends LinearOpMode {
         step = name + ": spin up";
         ElapsedTime timer = new ElapsedTime();
         while (opModeIsActive() && timer.seconds() < SPIN_UP_TIMEOUT_S && !shooterFaulted) {
-            follower.update();
+            follower.update(); PoseStorage.save(follower.pose());
             double rpm = updateShooter(true);
             if (Math.abs(SHOOT_RPM - rpm) <= RPM_TOLERANCE) break;
             show();
@@ -124,7 +124,7 @@ public class AutoShootPark extends LinearOpMode {
         openGate();
         timer.reset();
         while (opModeIsActive() && timer.seconds() < GATE_OPEN_PAUSE_S) {
-            follower.update();
+            follower.update(); PoseStorage.save(follower.pose());
             updateShooter(true);
             setFeed(GATE_OPEN_PAUSE_POWER);
             show();
@@ -133,7 +133,7 @@ public class AutoShootPark extends LinearOpMode {
         step = name + ": shooting";
         timer.reset();
         while (opModeIsActive() && timer.seconds() < feedTimeS) {
-            follower.update();
+            follower.update(); PoseStorage.save(follower.pose());
             updateShooter(true);
             setFeed(FEED_POWER);
             show();
@@ -150,7 +150,7 @@ public class AutoShootPark extends LinearOpMode {
         step = name;
         follower.follow(path);
         while (opModeIsActive()) {
-            follower.update();
+            follower.update(); PoseStorage.save(follower.pose());
             updateShooter(outtakeOn);
             setFeed(intakePower);
             showPath();

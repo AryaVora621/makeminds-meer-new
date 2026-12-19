@@ -107,3 +107,14 @@ On the robot, park the robot centre at a taped known spot with independently che
 - Walls: the robot centre may come within 7.5 in of a wall (the autos already sit at 8). The truss keep-out still
   uses the half diagonal plus 3 in.
 - Deploy over robot Wi-Fi: `FTC_REPO=/Volumes/extraDisk/MakEMinds/makeminds-meer-new ftcBuild` (ftcBuild alone builds Sigmaz).
+
+## After-auto start and vision fallback (2026-12-19, after the first robot test)
+
+First robot test: everything read UNKNOWN and follow refused to drive, because follow required the Limelight and a
+detected cell. Changed so odometry is always enough:
+- Start pose: `AutoShootPark` and `AutoSimpleRed` save their odometry pose every loop (`PoseStorage`). The TeleOp starts
+  from that pose if it is under 5 minutes old (the robot app must not be restarted in between), else from the nominal
+  auto end point (9, 97, 180) / blue (135, 47, 0). The "Start pose" telemetry line says which one was used.
+- UP cell: dpad override, else what the Limelight latched, else `DEFAULT_CELL` (AUDIENCE, the proven shot).
+- A missing or stale Limelight no longer blocks follow. The "Limelight" line says whether it was found in the config.
+- The Limelight still corrects x/y when it has a good fix (needs a real cell reading or a dpad override).

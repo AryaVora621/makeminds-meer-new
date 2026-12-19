@@ -19,6 +19,11 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     private Pose previousOdometry;
     private long previousOdometryTime;
     private String lastRelocalization = "none";
+    // The detector needs 3D tags in view; with none, follow still works and aims for this cell (the proven shot).
+    public static Cell DEFAULT_CELL = Cell.AUDIENCE;
+    // A pose saved by an auto is trusted for this long (auto end to TeleOp INIT is normally well under a minute).
+    public static double AUTO_POSE_MAX_AGE_S = 300;
+    private String startSource = "?", cellSource = "?";
     public static double FOLLOW_POWER_CAP = 0.20;
     public static double STICK_DEADBAND = 0.10;
     public static double HEADING_P = 0.8;
@@ -65,7 +70,16 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             Follower configured = Constants.create(hardwareMap);
             follower = new Follower(configured.localizer,
                     new CappedDrivetrain(configured.drivetrain, this::cap), configured.algorithm());
-            follower.setPose(stagingPose());
+            // Odometry first: start from where the auto really stopped. Only fall back to the nominal auto end point
+            // when no auto ran in this app session. The Limelight then corrects x/y whenever it has a good fix.
+            double age = PoseStorage.ageSeconds();
+            if (age <= AUTO_POSE_MAX_AGE_S) {
+                follower.setPose(PoseFactory.degrees().of(PoseStorage.x(), PoseStorage.y(), Math.toDegrees(PoseStorage.heading())));
+                startSource = String.format(java.util.Locale.US, "auto odometry (%.0f s old)", age);
+            } else {
+                follower.setPose(stagingPose());
+                startSource = "default auto end point (no auto pose saved)";
+            }
         } catch (Exception e) {
             failed = true;
             state = "FOLLOW DISABLED: Pinpoint/follower init failed";
@@ -77,10 +91,18 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
-        telemetry.addLine("Hold A: follow. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: staging re-zero.");
+        telemetry.addLine("Hold A: follow. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero to auto end point.");
+        telemetry.addData("Start pose", startSource);
         telemetry.addLine("Follow is ON at a low power cap. First run: wheels off the ground.");
     }
 
+    /** Driver override first, then what the Limelight latched, then the default, so follow never waits on vision. */
+    private Cell activeCell() {
+        if (override != Cell.UNKNOWN) { cellSource = "OVERRIDE"; return override; }
+        Cell seen = detector.latched();
+        if (seen != Cell.UNKNOWN) { cellSource = "LIMELIGHT"; return seen; }
+        cellSource = "DEFAULT, no tags"; return DEFAULT_CELL;
+    }
     private void cancel() {
         if (follower != null) follower.stop();
         target = null;
@@ -97,8 +119,11 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             try { cancel(); } catch (Exception ignored) {}
         }
         telemetry.addData("Hive alliance", alliance());
-        telemetry.addData("UP cell", "%s (%s)", override == Cell.UNKNOWN ? detector.latched() : override,
-                override == Cell.UNKNOWN ? "AUTO" : "OVERRIDE");
+        Cell shown = activeCell();
+        telemetry.addData("UP cell", "%s (%s)", shown, cellSource);
+        telemetry.addData("Start pose", startSource);
+        telemetry.addData("Limelight", camera == null ? "NOT FOUND in config as '" + HardwareNames.LIMELIGHT + "' (odometry only)"
+                : camera.fresh ? "ok" : "connected, no fresh frame");
         telemetry.addData("Detector", detector.status());
         telemetry.addData("Tags seen", camera == null ? "camera missing" : camera.tagsSeen);
         telemetry.addData("Follow", state);
@@ -128,11 +153,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); }
         updateRelocalization(rezero);
         if (!engaged) return manual("DRIVER (release A to re-arm after stick takeover)");
-        if (camera == null) return manual("FOLLOW DISABLED: limelight not configured");
         if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
-        Cell cell = override == Cell.UNKNOWN ? detector.latched() : override;
-        if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: waiting for 3D tags or override");
-        if (!camera.fresh && override == Cell.UNKNOWN) return manual("Camera stale: follow stopped; latch retained");
+        Cell cell = activeCell();
+        if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: press dpad up or down");
         Pose current = follower.pose();
         Point here = new Point(current.x(), current.y());
         if (!here.finite() || !Double.isFinite(current.heading())) return manual("Invalid localization");
@@ -190,6 +213,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
                 relocalizer.reset(rezero ? "Staging reset" : !RELOCALIZE_ENABLED ? "Disabled" : "Camera stale/missing");
                 return;
             }
+            // Relocalizing needs the real tip state, so the default guess is not good enough here.
             Cell cell = override == Cell.UNKNOWN ? detector.latched() : override;
             Relocalizer.Fix fix = Relocalizer.solve(camera.observations, alliance(), cell,
                     current.x(), current.y(), current.heading());
