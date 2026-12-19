@@ -29,6 +29,15 @@ public final class ShootingZone {
         return new Target(new Point(x, y), heading, Collections.emptyList());
     }
 
+    /**
+     * Point to face while driving around. It sits on the proven shot line (same x as the shot pose) at the cell,
+     * so from the shot pose the lock heading is exactly the heading the proven shot used.
+     */
+    public static Point aimPoint(Alliance alliance, Cell cell) {
+        Target shot = known(alliance, cell);
+        return shot == null ? null : new Point(shot.point.x, FieldConstants.cellY(cell));
+    }
+
     /** Route from the robot to the proven shot pose for this cell, or null when no clear route exists. */
     public static Target plan(Alliance alliance, Cell cell, Point robot, TrussAvoid avoid) {
         Target shot = known(alliance, cell);

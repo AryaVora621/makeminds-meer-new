@@ -24,11 +24,17 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     // A pose saved by an auto is trusted for this long (auto end to TeleOp INIT is normally well under a minute).
     public static double AUTO_POSE_MAX_AGE_S = 300;
     private String startSource = "?", cellSource = "?";
-    public static double FOLLOW_POWER_CAP = 0.20;
+    // Owner 2026-12-19 after the first robot run: 0.20 was far too slow.
+    public static double FOLLOW_POWER_CAP = 0.85;
+    // Heading lock while the driver translates (shoot while moving): turn power per radian of error, a small
+    // constant push so it does not stall just outside the tolerance, and a cap so the lock cannot starve translation.
+    public static double AIM_P = 1.6, AIM_KS = 0.05, AIM_TURN_CAP = 0.7;
+    public static double AIM_MIN_RANGE_IN = 8;
     public static double STICK_DEADBAND = 0.10;
-    public static double HEADING_P = 0.8;
+    public static double HEADING_P = 1.6;
     public static double HEADING_TOLERANCE_RAD = Math.toRadians(2);
-    public static double WAYPOINT_TOLERANCE_IN = 0.25;
+    // Loose on purpose: at speed the robot should cut to the next leg, not hunt for an exact corner point.
+    public static double WAYPOINT_TOLERANCE_IN = 1.5;
     public static double PATH_TIMEOUT_S = 20;
     // TeleOp starts where the autos finish (owner 2026-12-19): AutoShootPark and AutoSimpleRed both end at
     // (9, 97) facing 180 deg. Blue is the 180 deg rotation of that about the field centre (no blue auto exists yet).
@@ -91,9 +97,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
-        telemetry.addLine("Hold A: follow. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero to auto end point.");
+        telemetry.addLine("Hold A: go to shot spot. Left trigger or A + left stick: heading lock. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero.");
         telemetry.addData("Start pose", startSource);
-        telemetry.addLine("Follow is ON at a low power cap. First run: wheels off the ground.");
+        telemetry.addLine("Follow runs at up to 85 percent power.");
     }
 
     /** Driver override first, then what the Limelight latched, then the default, so follow never waits on vision. */
@@ -142,7 +148,11 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         if (gamepad1.dpad_up) override = Cell.FAR;
         else if (gamepad1.dpad_down) override = Cell.AUDIENCE;
         else if (gamepad1.dpad_left) override = Cell.UNKNOWN;
-        boolean engaged = driver.engaged(gamepad1.a, STICK_DEADBAND, forward, strafe, turn, gamepad1.right_stick_y);
+        // Only the turn stick takes the robot away from the assist; the left stick now means "I drive, you aim".
+        boolean engaged = driver.engaged(gamepad1.a, STICK_DEADBAND, turn);
+        boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
+        boolean turning = Math.abs(turn) > STICK_DEADBAND;
+        boolean aimLock = !turning && (gamepad1.left_trigger > 0.5 || (engaged && translating));
         boolean zero = gamepad1.y;
         boolean rezero = zero && !zeroWasDown && !gamepad1.a
                 && Math.max(Math.abs(forward), Math.max(Math.abs(strafe), Math.abs(turn))) <= STICK_DEADBAND;
@@ -152,13 +162,17 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         follower.localizer.update();
         if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); }
         updateRelocalization(rezero);
-        if (!engaged) return manual("DRIVER (release A to re-arm after stick takeover)");
+        if (!engaged && !aimLock) return manual("DRIVER (A: go to shot spot; left trigger or A + left stick: heading lock)");
         if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
         Cell cell = activeCell();
         if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: press dpad up or down");
         Pose current = follower.pose();
         Point here = new Point(current.x(), current.y());
         if (!here.finite() || !Double.isFinite(current.heading())) return manual("Invalid localization");
+        if (aimLock) {
+            if (target != null || follower.following() || follower.holding()) cancel();
+            return aimDrive(forward, strafe, here, current.heading(), cell);
+        }
         if (target == null || plannedCell != cell) {
             cancel();
             avoid = TrussAvoid.forRobot();
@@ -231,8 +245,26 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             relocalizer.reset("Vision fault: " + e.getClass().getSimpleName());
         }
     }
+    /** Driver keeps translation; the robot turns itself to face the last known UP cell. */
+    private boolean aimDrive(double forward, double strafe, Point here, double heading, Cell cell) {
+        Point aim = ShootingZone.aimPoint(alliance(), cell);
+        double turn = 0, errorDeg = 0;
+        // Right next to the aim point the bearing swings wildly, so leave the heading alone there.
+        if (aim != null && here.distance(aim) >= AIM_MIN_RANGE_IN) {
+            double desired = Math.atan2(aim.y - here.y, aim.x - here.x);
+            double error = Math.atan2(Math.sin(desired - heading), Math.cos(desired - heading));
+            errorDeg = Math.toDegrees(error);
+            if (Math.abs(error) >= HEADING_TOLERANCE_RAD) turn = -(AIM_P * error + Math.signum(error) * AIM_KS);
+            turn = Math.max(-AIM_TURN_CAP, Math.min(AIM_TURN_CAP, turn));
+        }
+        double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
+        motors[0].setPower((forward + strafe + turn) / scale); motors[1].setPower((forward - strafe - turn) / scale);
+        motors[2].setPower((forward - strafe + turn) / scale); motors[3].setPower((forward + strafe - turn) / scale);
+        state = String.format(java.util.Locale.US, "HEADING LOCK on %s cell, error %.1f deg", cell, errorDeg);
+        return true;
+    }
     private double cap() {
-        return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(0.35, FOLLOW_POWER_CAP)) : 0;
+        return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(1.0, FOLLOW_POWER_CAP)) : 0;
     }
     private void startSegment(Pose current) {
         Point endpoint = target.route.get(segment);

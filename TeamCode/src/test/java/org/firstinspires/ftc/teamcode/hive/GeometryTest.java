@@ -93,6 +93,17 @@ public class GeometryTest {
             for(int i=1;i<t.route.size();i++) assertTrue(avoid.clear(t.route.get(i-1),t.route.get(i)));
         }
     }
+    @Test public void headingLockAtTheShotPoseEqualsTheProvenHeading() {
+        for (Alliance alliance:Alliance.values()) for (Cell cell:new Cell[]{Cell.FAR,Cell.AUDIENCE}) {
+            ShootingZone.Target shot = ShootingZone.known(alliance,cell);
+            Point aim = ShootingZone.aimPoint(alliance,cell);
+            double lock = Math.atan2(aim.y-shot.point.y, aim.x-shot.point.x);
+            assertEquals(0, Math.atan2(Math.sin(lock-shot.heading), Math.cos(lock-shot.heading)), 1e-9);
+            // The aim point stays inside the 20 in wide cell opening.
+            assertTrue(Math.abs(aim.x-ShootingZone.opening(alliance,cell).x) < 10);
+        }
+        assertNull(ShootingZone.aimPoint(Alliance.RED,Cell.UNKNOWN));
+    }
     @Test public void driverAlwaysWinsAndMustReleaseToRearm() {
         DriverOverride driver=new DriverOverride();
         assertTrue(driver.engaged(true,.1,0,0,0,0));

@@ -118,3 +118,14 @@ detected cell. Changed so odometry is always enough:
 - UP cell: dpad override, else what the Limelight latched, else `DEFAULT_CELL` (AUDIENCE, the proven shot).
 - A missing or stale Limelight no longer blocks follow. The "Limelight" line says whether it was found in the config.
 - The Limelight still corrects x/y when it has a good fix (needs a real cell reading or a dpad override).
+
+## Speed and heading lock (2026-12-19, second robot run)
+
+- Follow power cap raised from 0.20 to 0.85 (`FOLLOW_POWER_CAP`, hard limit 1.0). Intermediate waypoint tolerance 1.5 in.
+- Heading lock (shoot while moving): hold LEFT TRIGGER, or hold A and move the left stick. The driver keeps forward/back
+  and strafe; the robot turns to face the last known UP cell (dpad override, else Limelight latch, else AUDIENCE).
+  It aims along the proven shot line, so at the shot spot it equals the auto's heading. No lead for robot motion yet.
+- Hold A with the sticks still: drive to the shot spot as before. The turn stick always gives full manual control.
+- Tunables: `AIM_P` 1.6, `AIM_KS` 0.05, `AIM_TURN_CAP` 0.7, `HEADING_P` 1.6. If it oscillates, lower `AIM_P`; if it
+  stops short of the target heading, raise `AIM_KS`. If it turns AWAY from the hive, the odometry heading is wrong.
+- Limelight config name confirmed by the owner: `limelight` (Ethernet, 172.29.0.28).
