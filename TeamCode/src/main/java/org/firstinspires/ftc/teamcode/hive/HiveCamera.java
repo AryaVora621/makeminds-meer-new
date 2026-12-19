@@ -60,7 +60,13 @@ public final class HiveCamera {
             }
             frameId = Double.doubleToLongBits(r.getTimestamp());
             detector.update(tags, alliance, frameId);
-            tagsSeen = ids.length() == 0 ? "none" : ids.toString();
+            String running = "";
+            try {
+                com.qualcomm.hardware.limelightvision.LLStatus status = camera.getStatus();
+                running = " [pipeline " + status.getPipelineIndex() + " " + status.getPipelineType()
+                        + (r.isValid() ? "" : ", result not valid") + "]";
+            } catch (Exception ignored) {}
+            tagsSeen = (ids.length() == 0 ? "none" : ids.toString()) + running;
             fresh = true;
         } catch (Exception ignored) {
             // A failed camera read must not interrupt driver controls.
