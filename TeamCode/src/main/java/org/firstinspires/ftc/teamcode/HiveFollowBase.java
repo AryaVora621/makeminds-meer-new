@@ -41,6 +41,8 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     public static double ESCAPE_POWER = 0.45, DIRECT_P = 0.08, DIRECT_MIN_POWER = 0.22, FINAL_APPROACH_IN = 8;
     public static boolean AUTO_SHOOT_AT_SPOT = true;
     public static double AUTO_SHOOT_RPM_TOLERANCE = 120;
+    public static double AUTO_SHOOT_HEADING_DEG = 4, AUTO_SHOOT_HOLD_S = 2.5, ZONE_TURN_KS = 0.08;
+    private long autoShootUntil;
     private boolean autoShootReady;
     private double remainingIn = Double.POSITIVE_INFINITY;
     // Owner 2026-12-19: save the battery. Assisted driving tops out at 75 percent, and the flywheel idles at
@@ -188,7 +190,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         // Wider than the drive deadband: a drifting or brushed turn stick used to latch the assist off until the
         // trigger was released, which looked like the robot refusing to move.
         boolean engaged = driver.engaged(gamepad1.right_trigger > 0.5, TURN_TAKEOVER_DEADBAND, turn);
-        autoShootReady = false;
+        // The latch survives small state changes (a nudge out of the zone) but ends when the trigger is released.
+        if (gamepad1.right_trigger <= 0.5) autoShootUntil = 0;
+        autoShootReady = System.nanoTime() < autoShootUntil;
         remainingIn = Double.POSITIVE_INFINITY;
         boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
         boolean aimLock = engaged && translating;
@@ -268,15 +272,20 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             // At rest on the proven shot line the lead heading equals the proven heading.
             double desired = shot == null ? target.heading : shot.heading;
             double error = Math.atan2(Math.sin(desired-current.heading()), Math.cos(desired-current.heading()));
-            double power = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : -HEADING_P * error;
+            // The small constant push keeps it turning through the last couple of degrees instead of stalling short.
+            double power = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : -(HEADING_P * error + Math.signum(error) * ZONE_TURN_KS);
             power = Math.max(-cap(), Math.min(cap(), power));
             motors[0].setPower(power); motors[1].setPower(-power);
             motors[2].setPower(power); motors[3].setPower(-power);
             // At the spot, aimed and up to speed: the held right trigger is the driver's standing order to shoot.
             // The speed loop settles a little above target (2357 for 2300 on the robot), so "at speed" is lopsided.
             double rpmError = lastShooterRpm - shootRpm();
-            autoShootReady = AUTO_SHOOT_AT_SPOT && Math.abs(error) < HEADING_TOLERANCE_RAD
+            boolean lined = AUTO_SHOOT_AT_SPOT && Math.abs(error) < Math.toRadians(AUTO_SHOOT_HEADING_DEG)
                     && rpmError >= -AUTO_SHOOT_RPM_TOLERANCE && rpmError <= 3 * AUTO_SHOOT_RPM_TOLERANCE;
+            // Latched: once it fires, the shot is held for a set time. Without this the gate shut again the moment the
+            // first ball slowed the flywheel or the heading twitched, so it never got past the gate's opening pause.
+            if (lined) autoShootUntil = System.nanoTime() + (long) (AUTO_SHOOT_HOLD_S * 1e9);
+            autoShootReady = System.nanoTime() < autoShootUntil;
             state = autoShootReady ? "ZONE: aimed and at speed, SHOOTING" : "ZONE: lining up (heading / flywheel)";
             return true;
         }

@@ -14,10 +14,11 @@ public final class TagAngles {
     public boolean inferenceAllowed = true;
     public static boolean TIP_INFERENCE_ENABLED = true;
     public static boolean PITCH_TRIM_ENABLED = true;
-    public static double TIP_INFER_S = 1.0;
+    public static double TIP_INFER_S = 1.5;
     // Robot run 2026-12-19: right under the lowered cell the robot shuttled back and forth, because steep close-up
     // views were solved as the wrong cell. Two guards: no solving from tags seen steeper than this (too close), and
     // the tag spacing must agree with the assumed height (a wrong height stretches or shrinks the pattern by 1.6x).
+    public static double SIDE_DEADBAND_IN = 10, STRONG_RMS_IN = 2.5;
     public static double MAX_ELEVATION_DEG = 40, SCALE_TOLERANCE = 0.18, SCALE_MIN_BASELINE_IN = 5;
     public static double FOV_MARGIN_DEG = 3, MAX_VIEW_RANGE_IN = 90;
     public static final double HORIZONTAL_FOV_DEG = 54.5, VERTICAL_FOV_DEG = 42;
@@ -162,7 +163,21 @@ public final class TagAngles {
         Hypothesis a = solve(obs,alliance,Cell.AUDIENCE,robot,h), f = solve(obs,alliance,Cell.FAR,robot,h);
         winner = a.possible && (!f.possible || a.score + SCORE_MARGIN_IN < f.score) ? a
                 : f.possible && (!a.possible || f.score + SCORE_MARGIN_IN < a.score) ? f : null;
-        status = "AUD " + a.reason + "; FAR " + f.reason + "; winner " + (winner == null ? "ambiguous/none" : winner.cell);
+        // Our tags only face the side whose cell is up, so a sighting from the audience half means AUDIENCE and from
+        // the far half means FAR. Odometry would have to be off by feet to get the half wrong, so a solve that
+        // disagrees is dropped, unless it is strong enough to mean odometry itself is lost (3+ tags at two heights).
+        String sideNote = "";
+        if (winner != null && robot != null && robot.finite() && Math.abs(robot.y - 72) > SIDE_DEADBAND_IN) {
+            Cell side = robot.y < 72 ? Cell.AUDIENCE : Cell.FAR;
+            Set<Double> seenHeights = new HashSet<>();
+            if (obs != null) for (Observation o : obs) {
+                TagMap.Entry e = o == null ? null : entry(o.id, alliance);
+                if (e != null) seenHeights.add(winner.cell == Cell.AUDIENCE ? e.audienceZ : e.farZ);
+            }
+            boolean strong = winner.tags >= 3 && seenHeights.size() > 1 && winner.rms <= STRONG_RMS_IN;
+            if (winner.cell != side && !strong) { sideNote = " (dropped: robot is on the " + side + " side)"; winner = null; }
+        }
+        status = "AUD " + a.reason + "; FAR " + f.reason + "; winner " + (winner == null ? "ambiguous/none" : winner.cell) + sideNote;
         int seen = 0;
         if (obs != null) for (Observation o : obs) if (entry(o.id, alliance) != null) seen++;
         if (winner != null) {
@@ -179,8 +194,11 @@ public final class TagAngles {
             if (Double.isNaN(missingSince)) missingSince = now;
             if (now - missingSince >= TIP_INFER_S) {
                 latched = latched == Cell.AUDIENCE ? Cell.FAR : Cell.AUDIENCE;
-                source = "TIP INFERRED"; armed = false; missingSince = Double.NaN;
+                // Stay armed: nothing is expected in view from this side for the new cell, so no counting happens here.
+                // If the robot then reaches the other side and still sees no tags, the guess was wrong and flips back.
+                source = "TIP INFERRED"; missingSince = Double.NaN;
             }
-        } else { missingSince = Double.NaN; armed = false; }
+        } else if (!"TIP INFERRED".equals(source)) { missingSince = Double.NaN; armed = false; }
+        else missingSince = Double.NaN;
     }
 }

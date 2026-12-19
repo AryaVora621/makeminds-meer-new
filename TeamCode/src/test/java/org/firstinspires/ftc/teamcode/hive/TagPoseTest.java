@@ -95,4 +95,24 @@ public class TagPoseTest {
         assertTrue(aud.reason, aud.possible);
         assertFalse(far.reason, far.possible);
     }
+    @Test public void sightingMustMatchTheHalfOfTheFieldTheRobotIsOn() {
+        java.util.List<TagAngles.Observation> lowOnly = java.util.Arrays.asList(
+                new TagAngles.Observation(33, -6.7, -8.4), new TagAngles.Observation(32, -3.9, -8.4),
+                new TagAngles.Observation(30, 3.0, -8.4));
+        // One cluster, robot known to be on the far half: an AUDIENCE reading is dropped, the latch does not move.
+        TagAngles wrongSide = new TagAngles();
+        for (int i = 0; i < 20; i++) wrongSide.update(lowOnly, Alliance.RED, new FieldConstants.Point(56, 130), -Math.PI / 2, i, i * 0.02);
+        assertEquals(HiveCellDetector.Cell.UNKNOWN, wrongSide.latched());
+        // Same tags with the robot on the audience half: accepted.
+        TagAngles rightSide = new TagAngles();
+        for (int i = 0; i < 20; i++) rightSide.update(lowOnly, Alliance.RED, new FieldConstants.Point(62, 8), Math.PI / 2, i, i * 0.02);
+        assertEquals(HiveCellDetector.Cell.AUDIENCE, rightSide.latched());
+        // The full recorded frame (two heights, four tags) is strong enough to overrule a lost odometry pose.
+        java.util.List<TagAngles.Observation> full = java.util.Arrays.asList(
+                new TagAngles.Observation(36, 0.1, 11.3), new TagAngles.Observation(33, -6.7, -8.4),
+                new TagAngles.Observation(32, -3.9, -8.4), new TagAngles.Observation(30, 3.0, -8.4));
+        TagAngles lost = new TagAngles();
+        for (int i = 0; i < 20; i++) lost.update(full, Alliance.RED, new FieldConstants.Point(9, 97), Math.PI, i, i * 0.02);
+        assertEquals(HiveCellDetector.Cell.AUDIENCE, lost.latched());
+    }
 }

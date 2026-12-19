@@ -242,3 +242,14 @@ planning time. If "recent worst" is above about 100 ms on the robot, tell the ag
   distance-based speed is used only in the heading lock while driving. Automatic shot fires when the flywheel is
   between 120 below and 360 above target (the speed loop settles about 60 above on the robot).
 - New "Shoot" telemetry line: left trigger state, automatic shot readiness, flywheel speed and why it is at that speed.
+
+## Auto shot latch and side rule (2026-12-19, seventh robot run)
+
+- Owner report: the automatic shot did not open the gate. The shot condition was re-checked every loop, so the gate
+  closed again as soon as the flywheel dipped or the heading twitched, and never got past its 0.5 s opening pause.
+  Now the shot latches for 2.5 s (`AUTO_SHOOT_HOLD_S`) once lined up within 4 deg (`AUTO_SHOOT_HEADING_DEG`) and at
+  speed, and ends when the right trigger is released. The in-zone turn has a small constant push (`ZONE_TURN_KS`).
+- Owner report: up and down still confused sometimes. New rule: a tag sighting only counts if it matches the half of
+  the field odometry says the robot is on (audience half means AUDIENCE up, far half means FAR up), unless the fix is
+  strong (3+ tags at two heights, RMS under 2.5 in), which is the lost-odometry case. Tip inference now waits 1.5 s, and
+  an inferred tip that is not confirmed by tags once the robot reaches the other side flips back by the same rule.
