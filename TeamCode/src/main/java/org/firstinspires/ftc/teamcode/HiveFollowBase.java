@@ -20,9 +20,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     public static double HEADING_TOLERANCE_RAD = Math.toRadians(2);
     public static double WAYPOINT_TOLERANCE_IN = 0.25;
     public static double PATH_TIMEOUT_S = 20;
-    // Deliberate staging locations, not the too-close-to-wall autonomous start.
-    public static double RED_START_X = 59.25, RED_START_Y = 20, RED_START_HEADING_DEG = 90;
-    public static double BLUE_START_X = 84.75, BLUE_START_Y = 124, BLUE_START_HEADING_DEG = 270;
+    // Same placement as the autos (robot against the wall at the shot pose), so the drivers place it the way they
+    // already do and the pose matches the one the proven shot was made from. Blue is the 180 deg rotation.
+    public static double RED_START_X = 56, RED_START_Y = 8, RED_START_HEADING_DEG = 90;
+    public static double BLUE_START_X = 88, BLUE_START_Y = 136, BLUE_START_HEADING_DEG = 270;
     protected abstract Alliance alliance();
     @Override public void runOpMode() {
         try { super.runOpMode(); }
@@ -131,8 +132,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         if (target == null || plannedCell != cell) {
             cancel();
             avoid = TrussAvoid.forRobot();
-            target = ShootingZone.nearest(alliance(), cell, here, ShootingZone.SHOT_DISTANCE_IN,
-                    RobotGeometry.shooterLeftIn(), avoid);
+            target = ShootingZone.plan(alliance(), cell, here, avoid);
             if (target == null) return manual("NO CLEAR ROUTE: drive manually into a clear staging area");
             plannedCell = cell;
             segment = 1;
@@ -142,7 +142,8 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         double distance = here.distance(target.point);
         if (distance <= ShootingZone.TOLERANCE_IN) {
             follower.stop();
-            double desired = ShootingZone.heading(here, ShootingZone.opening(alliance(), cell), RobotGeometry.shooterLeftIn());
+            // Hold the heading the proven shot used, not a computed aim: that exact pose is what works.
+            double desired = target.heading;
             double error = Math.atan2(Math.sin(desired-current.heading()), Math.cos(desired-current.heading()));
             double power = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : -HEADING_P * error;
             power = Math.max(-cap(), Math.min(cap(), power));
@@ -171,8 +172,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     }
     private void startSegment(Pose current) {
         Point endpoint = target.route.get(segment);
-        double h = ShootingZone.heading(endpoint, ShootingZone.opening(alliance(), plannedCell), RobotGeometry.shooterLeftIn());
-        Pose end = pose(endpoint, h);
+        Pose end = pose(endpoint, target.heading);
         follower.follow(Paths.line(current, end).linear(current, end));
         segmentStarted = System.nanoTime();
     }

@@ -10,13 +10,17 @@ import org.firstinspires.ftc.teamcode.hive.FieldConstants.Point;
 public final class TrussAvoid {
     public static double MARGIN_IN = 3.0;
     private static final double CORNER_CLEARANCE_IN = 0.5;
+    // How close the robot centre may come to a wall. The autos already park the centre at y 8 (shot pose, robot
+    // against the wall) and x 9 (end pose), so 7.5 is a position the robot is known to reach. The half-diagonal
+    // radius is kept for the truss only: using it for walls made the proven shot pose unreachable.
+    public static double WALL_MIN_CENTER_IN = 7.5;
     public final double minX, minY, maxX, maxY, wallMin, wallMax;
 
     public TrussAvoid(double radius) {
         if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("Invalid radius");
         minX = 47.27 - radius; maxX = 96.73 + radius;
         minY = 52.52 - radius; maxY = 91.48 + radius;
-        wallMin = 1.326 + radius; wallMax = 142.674 - radius;
+        wallMin = WALL_MIN_CENTER_IN; wallMax = FieldConstants.FIELD_SIZE_IN - WALL_MIN_CENTER_IN;
     }
 
     public static TrussAvoid forRobot() {

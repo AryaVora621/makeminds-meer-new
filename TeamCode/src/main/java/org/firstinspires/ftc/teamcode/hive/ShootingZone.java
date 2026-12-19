@@ -8,10 +8,34 @@ import org.firstinspires.ftc.teamcode.hive.HiveCellDetector.Cell;
 
 public final class ShootingZone {
     private ShootingZone() {}
-    // AutoShootPark is 47.63 in from the audience opening in XY, but its calibrated shot origin is unknown.
-    public static double SHOT_DISTANCE_IN = 40; // PLACEHOLDER, not a calibrated ballistic distance.
+    // Owner 2026-12-19: shoot from the autonomous shot pose because it is the one shot proven on the robot
+    // (AutoShootPark and AutoSimpleRed: (56, 8) facing 90 deg at 2300 RPM, robot against the audience wall, red side).
+    public static double AUTO_SHOT_X = 56, AUTO_SHOT_Y = 8, AUTO_SHOT_HEADING_DEG = 90;
+    public static double SHOT_DISTANCE_IN = 40; // Only used by the generic candidates() below, not by follow.
     public static double TOLERANCE_IN = 2;
     public static final double[] CANDIDATE_ANGLES_DEG = {-15, 0, 15};
+
+    /**
+     * The proven shot, mirrored for the other three cases. The hives are mirror images across the field centre
+     * line (x 72) and each hive's two cells are mirror images across y 72, so the same shot geometry applies:
+     * blue uses x 144 - 56, the FAR cell is shot from the far wall (y 144 - 8) facing the other way.
+     */
+    public static Target known(Alliance alliance, Cell cell) {
+        if (cell == Cell.UNKNOWN) return null;
+        double x = alliance == Alliance.RED ? AUTO_SHOT_X : FieldConstants.FIELD_SIZE_IN - AUTO_SHOT_X;
+        boolean far = cell == Cell.FAR;
+        double y = far ? FieldConstants.FIELD_SIZE_IN - AUTO_SHOT_Y : AUTO_SHOT_Y;
+        double heading = Math.toRadians(far ? -AUTO_SHOT_HEADING_DEG : AUTO_SHOT_HEADING_DEG);
+        return new Target(new Point(x, y), heading, Collections.emptyList());
+    }
+
+    /** Route from the robot to the proven shot pose for this cell, or null when no clear route exists. */
+    public static Target plan(Alliance alliance, Cell cell, Point robot, TrussAvoid avoid) {
+        Target shot = known(alliance, cell);
+        if (shot == null) return null;
+        List<Point> path = avoid.plan(robot, shot.point);
+        return path.isEmpty() ? null : new Target(shot.point, shot.heading, path);
+    }
 
     public static final class Target {
         public final Point point;

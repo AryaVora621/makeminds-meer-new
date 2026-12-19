@@ -48,7 +48,9 @@ public class GeometryTest {
     @Test public void insideObstacleWallsAndNonfiniteAreRefused() {
         TrussAvoid avoid = new TrussAvoid(14);
         assertTrue(avoid.plan(new Point(72,72),new Point(59,20)).isEmpty());
-        assertTrue(avoid.plan(new Point(56,8),new Point(59,20)).isEmpty());
+        // The proven shot pose (robot against the wall) must be legal; closer than the wall limit is refused.
+        assertFalse(avoid.plan(new Point(56,8),new Point(59,20)).isEmpty());
+        assertTrue(avoid.plan(new Point(56,5),new Point(59,20)).isEmpty());
         assertTrue(avoid.plan(new Point(Double.NaN,20),new Point(59,20)).isEmpty());
         assertFalse(avoid.clear(new Point(20,avoid.minY),new Point(124,avoid.minY)));
     }
@@ -56,11 +58,37 @@ public class GeometryTest {
         TrussAvoid avoid = new TrussAvoid(14);
         assertEquals(2,avoid.plan(new Point(30,20),new Point(59,20)).size());
         for (Alliance alliance:Alliance.values()) for (Cell cell:new Cell[]{Cell.FAR,Cell.AUDIENCE}) {
-            ShootingZone.Target target = ShootingZone.nearest(alliance,cell,new Point(25,25),40,1,avoid);
+            ShootingZone.Target target = ShootingZone.plan(alliance,cell,new Point(25,25),avoid);
             assertNotNull(target);
             for(int i=1;i<target.route.size();i++) assertTrue(avoid.clear(target.route.get(i-1),target.route.get(i)));
         }
-        assertNull(ShootingZone.nearest(Alliance.RED,Cell.UNKNOWN,new Point(25,25),40,1,avoid));
+        assertNull(ShootingZone.plan(Alliance.RED,Cell.UNKNOWN,new Point(25,25),avoid));
+    }
+    @Test public void followUsesTheProvenAutoShotPose() {
+        ShootingZone.Target redAud = ShootingZone.known(Alliance.RED,Cell.AUDIENCE);
+        assertEquals(56,redAud.point.x,0); assertEquals(8,redAud.point.y,0);
+        assertEquals(Math.toRadians(90),redAud.heading,0);
+        ShootingZone.Target redFar = ShootingZone.known(Alliance.RED,Cell.FAR);
+        assertEquals(56,redFar.point.x,0); assertEquals(136,redFar.point.y,0);
+        assertEquals(Math.toRadians(-90),redFar.heading,0);
+        ShootingZone.Target blueFar = ShootingZone.known(Alliance.BLUE,Cell.FAR);
+        assertEquals(88,blueFar.point.x,0); assertEquals(136,blueFar.point.y,0);
+        ShootingZone.Target blueAud = ShootingZone.known(Alliance.BLUE,Cell.AUDIENCE);
+        assertEquals(88,blueAud.point.x,0); assertEquals(8,blueAud.point.y,0);
+        // Every case sits the same distance and side offset from its cell as the proven red shot.
+        for (Alliance alliance:Alliance.values()) for (Cell cell:new Cell[]{Cell.FAR,Cell.AUDIENCE}) {
+            ShootingZone.Target t = ShootingZone.known(alliance,cell);
+            Point o = ShootingZone.opening(alliance,cell);
+            assertEquals(3.25,Math.abs(o.x-t.point.x),1e-9);
+            assertEquals(47.517,Math.abs(o.y-t.point.y),1e-9);
+            assertTrue(Math.sin(t.heading)*(o.y-t.point.y)>0);
+        }
+        // From the start pose the robot is already in the zone for the near cell and has a clear route to the far one.
+        TrussAvoid avoid = TrussAvoid.forRobot();
+        assertEquals(2,ShootingZone.plan(Alliance.RED,Cell.AUDIENCE,new Point(56,8),avoid).route.size());
+        ShootingZone.Target far = ShootingZone.plan(Alliance.RED,Cell.FAR,new Point(56,8),avoid);
+        assertNotNull(far);
+        for(int i=1;i<far.route.size();i++) assertTrue(avoid.clear(far.route.get(i-1),far.route.get(i)));
     }
     @Test public void driverAlwaysWinsAndMustReleaseToRearm() {
         DriverOverride driver=new DriverOverride();

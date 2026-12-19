@@ -90,6 +90,10 @@ Not verified: robot motion, hardware configuration, tracking origin, actual enve
   already the centre of rotation). The CAD does not draw the pod wheels, so these could not be cross-checked. To check on
   the robot: turn it 10 full turns on the spot by hand and confirm the reported x and y stay within about 1 in.
 - Follow is now ON (`HiveFollowBase.GEOMETRY_VERIFIED = true`) at a 20 percent power cap. Set it false to lock it off.
-- Known limit: the wall and truss margins use the robot's half diagonal plus 3 in (14.2 in). The auto's known shot
-  spot (56, 8) is closer to the wall than that, so follow cannot drive there; with the 40 in placeholder distance it
-  picks a spot 15 deg to either side of straight-on. Revisit once the real shot distance is measured.
+- Shooting pose = the autonomous shot pose (owner: "it works"): red AUDIENCE cell (56, 8) facing 90 deg; red FAR
+  cell (56, 136) facing 270; blue FAR (88, 136) facing 270; blue AUDIENCE (88, 8) facing 90. Only the first is
+  proven on the robot; the other three are its mirror images. In the zone, follow holds that exact heading.
+- Start pose = the same placement as the autos: red (56, 8, 90), blue (88, 136, 270), robot against the wall. Y re-zeroes there.
+- Walls: the robot centre may come within 7.5 in of a wall (the autos already sit at 8). The truss keep-out still
+  uses the half diagonal plus 3 in.
+- Deploy over robot Wi-Fi: `FTC_REPO=/Volumes/extraDisk/MakEMinds/makeminds-meer-new ftcBuild` (ftcBuild alone builds Sigmaz).
