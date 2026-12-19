@@ -4,9 +4,14 @@ package org.firstinspires.ftc.teamcode.hive;
  * commit 29f0410, apriltags. Inches in the Pedro frame; sticker placement is unverified. */
 public final class TagMap {
     private TagMap() {}
+    public static final double NORMAL_Z = -0.866;
+
     public static final class Entry {
         public final int id;
         public final Alliance alliance;
+        public double normalY(HiveCellDetector.Cell up) {
+            return up == HiveCellDetector.Cell.AUDIENCE ? -0.5 : 0.5;
+        }
         public final double audienceX, audienceY, audienceZ, farX, farY, farZ;
         private Entry(int id, Alliance alliance, double ax, double ay, double az,
                       double fx, double fy, double fz) {

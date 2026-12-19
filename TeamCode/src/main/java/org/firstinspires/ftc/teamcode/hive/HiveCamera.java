@@ -20,6 +20,7 @@ public final class HiveCamera {
     public boolean fresh;
     public long frameId;
     public final List<Relocalizer.Observation> observations = new ArrayList<>();
+    public final List<TagAngles.Observation> angles = new ArrayList<>();
     private HiveCamera(Limelight3A camera) { this.camera = camera; }
     public static HiveCamera tryCreate(HardwareMap map) {
         Limelight3A camera = null;
@@ -36,6 +37,7 @@ public final class HiveCamera {
     public void update(HiveCellDetector detector, Alliance alliance) {
         fresh = false;
         observations.clear();
+        angles.clear();
         tagsSeen = "stale/no frame";
         try {
             LLResult r = camera.getLatestResult();
@@ -43,8 +45,12 @@ public final class HiveCamera {
             List<HiveCellDetector.Tag> tags = new ArrayList<>();
             StringBuilder ids = new StringBuilder();
             if (r.isValid()) for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
-                ids.append(f.getFiducialId()).append(' ');
-                Pose3D pose = f.getTargetPoseCameraSpace();
+                angles.add(new TagAngles.Observation(f.getFiducialId(), f.getTargetXDegrees(), f.getTargetYDegrees()));
+                ids.append(String.format(java.util.Locale.US, "%d tx=%.1f ty=%.1f; ",
+                        f.getFiducialId(), f.getTargetXDegrees(), f.getTargetYDegrees()));
+                Pose3D pose = null;
+                // Optional 3D must not prevent angle-only pipelines from producing a usable frame.
+                try { pose = f.getTargetPoseCameraSpace(); } catch (Exception ignored) {}
                 Position p = pose == null ? null : pose.getPosition();
                 if (p != null && p.z > 0 && Double.isFinite(p.z) && Double.isFinite(p.y)) {
                     Position in = p.toUnit(DistanceUnit.INCH);

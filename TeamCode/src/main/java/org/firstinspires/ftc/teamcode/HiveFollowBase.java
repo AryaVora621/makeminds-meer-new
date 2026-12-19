@@ -15,17 +15,23 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     // Set false to lock follow off again (normal driving keeps working).
     public static boolean GEOMETRY_VERIFIED = true;
     public static boolean RELOCALIZE_ENABLED = true;
+    public static boolean DYNAMIC_RPM = true;
+    public static double PATH_SECONDS_PER_IN = 0.15;
+    private final TagAngles angleDetector = new TagAngles();
+    private CurveRoute curveRoute;
+    private Point velocity = new Point(0, 0);
+    private ShotPhysics.Lead shot;
     private final Relocalizer relocalizer = new Relocalizer();
     private Pose previousOdometry;
     private long previousOdometryTime;
     private String lastRelocalization = "none";
-    // The detector needs 3D tags in view; with none, follow still works and aims for this cell (the proven shot).
+    // Without a vision latch, follow still aims for the proven audience shot.
     public static Cell DEFAULT_CELL = Cell.AUDIENCE;
     // A pose saved by an auto is trusted for this long (auto end to TeleOp INIT is normally well under a minute).
     public static double AUTO_POSE_MAX_AGE_S = 300;
     private String startSource = "?", cellSource = "?";
-    // Owner 2026-12-19 after the first robot run: 0.20 was far too slow.
-    public static double FOLLOW_POWER_CAP = 0.85;
+    // Full output requested after the second robot test.
+    public static double FOLLOW_POWER_CAP = 1.0;
     // Heading lock while the driver translates (shoot while moving): turn power per radian of error, a small
     // constant push so it does not stall just outside the tolerance, and a cap so the lock cannot starve translation.
     public static double AIM_P = 1.6, AIM_KS = 0.05, AIM_TURN_CAP = 0.7;
@@ -97,16 +103,18 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
-        telemetry.addLine("Hold A: go to shot spot. Left trigger or A + left stick: heading lock. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero.");
+        telemetry.addLine("Hold LEFT TRIGGER: path with sticks still, heading lock with translation. Turn cancels until release. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero.");
         telemetry.addData("Start pose", startSource);
-        telemetry.addLine("Follow runs at up to 85 percent power.");
+        telemetry.addLine("Follow runs at up to 100 percent power.");
     }
 
     /** Driver override first, then what the Limelight latched, then the default, so follow never waits on vision. */
     private Cell activeCell() {
         if (override != Cell.UNKNOWN) { cellSource = "OVERRIDE"; return override; }
-        Cell seen = detector.latched();
-        if (seen != Cell.UNKNOWN) { cellSource = "LIMELIGHT"; return seen; }
+        Cell seen = angleDetector.latched();
+        if (seen != Cell.UNKNOWN) { cellSource = angleDetector.source; return seen; }
+        seen = detector.latched();
+        if (seen != Cell.UNKNOWN) { cellSource = "TAGS (secondary 3D)"; return seen; }
         cellSource = "DEFAULT, no tags"; return DEFAULT_CELL;
     }
     private void cancel() {
@@ -130,7 +138,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         telemetry.addData("Start pose", startSource);
         telemetry.addData("Limelight", camera == null ? "NOT FOUND in config as '" + HardwareNames.LIMELIGHT + "' (odometry only)"
                 : camera.fresh ? "ok" : "connected, no fresh frame");
-        telemetry.addData("Detector", detector.status());
+        telemetry.addData("Detector", angleDetector.status);
+        telemetry.addData("Secondary 3D", detector.status());
+        if (shot != null) telemetry.addData("Shot physics", "range %.1f in, flight %.2f s, lead %.1f deg, %.0f RPM, %s",
+                shot.distance, shot.flightTime, Math.toDegrees(shot.leadRadians), shootRpm(), ShotPhysics.readiness(shot.distance));
         telemetry.addData("Tags seen", camera == null ? "camera missing" : camera.tagsSeen);
         telemetry.addData("Follow", state);
         telemetry.addData("Reloc", relocalizer.status + "; last: " + lastRelocalization);
@@ -149,20 +160,29 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         else if (gamepad1.dpad_down) override = Cell.AUDIENCE;
         else if (gamepad1.dpad_left) override = Cell.UNKNOWN;
         // Only the turn stick takes the robot away from the assist; the left stick now means "I drive, you aim".
-        boolean engaged = driver.engaged(gamepad1.a, STICK_DEADBAND, turn);
+        boolean engaged = driver.engaged(gamepad1.left_trigger > 0.5, STICK_DEADBAND, turn);
         boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
-        boolean turning = Math.abs(turn) > STICK_DEADBAND;
-        boolean aimLock = !turning && (gamepad1.left_trigger > 0.5 || (engaged && translating));
+        boolean aimLock = engaged && translating;
         boolean zero = gamepad1.y;
-        boolean rezero = zero && !zeroWasDown && !gamepad1.a
+        boolean rezero = zero && !zeroWasDown && gamepad1.left_trigger <= 0.5
                 && Math.max(Math.abs(forward), Math.max(Math.abs(strafe), Math.abs(turn))) <= STICK_DEADBAND;
         zeroWasDown = zero;
         if (failed || follower == null) return manual("FOLLOW DISABLED: follower fault");
         // Updating only localization during manual drive prevents the follower from writing drive power.
         follower.localizer.update();
-        if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); }
+        if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); angleDetector.reset(); }
+        Pose observed = follower.pose();
+        if (camera != null && camera.fresh) angleDetector.update(camera.angles, alliance(),
+                new Point(observed.x(), observed.y()), observed.heading(), camera.frameId, System.nanoTime()/1e9);
+        else angleDetector.stale();
+        com.pedropathing.math.Velocity measured = follower.localizer.velocity();
+        velocity = new Point(measured.vx, measured.vy);
+        if (!velocity.finite()) velocity = new Point(0, 0);
         updateRelocalization(rezero);
-        if (!engaged && !aimLock) return manual("DRIVER (A: go to shot spot; left trigger or A + left stick: heading lock)");
+        Point aim = ShootingZone.aimPoint(alliance(), activeCell());
+        Pose shotPose = follower.pose();
+        shot = aim == null ? null : ShotPhysics.lead(velocity, aim, new Point(shotPose.x(), shotPose.y()));
+        if (!engaged && !aimLock) return manual("DRIVER (hold LEFT TRIGGER for assist; release after turn takeover)");
         if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
         Cell cell = activeCell();
         if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: press dpad up or down");
@@ -179,6 +199,8 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             target = ShootingZone.plan(alliance(), cell, here, avoid);
             if (target == null) return manual("NO CLEAR ROUTE: drive manually into a clear staging area");
             plannedCell = cell;
+            curveRoute = CurveRoute.plan(target.route, avoid);
+            if (curveRoute == null) return manual("NO CLEAR ROUTE");
             segment = 1;
             startSegment(current);
         }
@@ -186,8 +208,8 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         double distance = here.distance(target.point);
         if (distance <= ShootingZone.TOLERANCE_IN) {
             follower.stop();
-            // Hold the heading the proven shot used, not a computed aim: that exact pose is what works.
-            double desired = target.heading;
+            // At rest on the proven shot line the lead heading equals the proven heading.
+            double desired = shot == null ? target.heading : shot.heading;
             double error = Math.atan2(Math.sin(desired-current.heading()), Math.cos(desired-current.heading()));
             double power = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : -HEADING_P * error;
             power = Math.max(-cap(), Math.min(cap(), power));
@@ -196,19 +218,19 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             state = "ZONE: heading only (no automatic feed)";
             return true;
         }
-        Point waypoint = target.route.get(segment);
-        if (!avoid.clear(here, waypoint)) return manual("STOP: remaining segment no longer clear");
-        if ((System.nanoTime()-segmentStarted)/1e9 > PATH_TIMEOUT_S) {
+        Point waypoint = curveRoute.continuous ? target.point : target.route.get(segment);
+        if (!curveRoute.continuous && !avoid.clear(here, waypoint)) return manual("STOP: remaining segment no longer clear");
+        if ((System.nanoTime()-segmentStarted)/1e9 > PATH_TIMEOUT_S + curveRoute.length * PATH_SECONDS_PER_IN) {
             failed = true;
             return manual("FOLLOW FAULT: segment timeout; restart OpMode");
         }
-        if (here.distance(waypoint) <= WAYPOINT_TOLERANCE_IN && segment < target.route.size()-1) {
+        if (!curveRoute.continuous && here.distance(waypoint) <= WAYPOINT_TOLERANCE_IN && segment < target.route.size()-1) {
             follower.stop();
             segment++;
             startSegment(current);
-        } else if (!follower.following() && !follower.holding()) startSegment(current);
+        } else if (!follower.following() && !follower.holding()) return manual("STOP: follower ended outside zone");
         follower.update();
-        state = "PATH segment " + segment + "/" + (target.route.size()-1);
+        state = curveRoute.continuous ? "PATH continuous curve/line" : "PATH fallback segment " + segment + "/" + (target.route.size()-1);
         return true;
     }
     private void updateRelocalization(boolean rezero) {
@@ -228,8 +250,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
                 return;
             }
             // Relocalizing needs the real tip state, so the default guess is not good enough here.
-            Cell cell = override == Cell.UNKNOWN ? detector.latched() : override;
-            Relocalizer.Fix fix = Relocalizer.solve(camera.observations, alliance(), cell,
+            Cell cell = angleDetector.latched();
+            TagAngles.Hypothesis hypothesis = angleDetector.winner;
+            if (hypothesis == null || hypothesis.cell != cell) { relocalizer.reset("No stable winning angle hypothesis"); return; }
+            Relocalizer.Fix fix = Relocalizer.solve(hypothesis.positions, alliance(), cell,
                     current.x(), current.y(), current.heading());
             if (relocalizer.ready(fix, camera.frameId, cell, speed, turn,
                     !follower.following() && !follower.holding())) {
@@ -251,7 +275,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         double turn = 0, errorDeg = 0;
         // Right next to the aim point the bearing swings wildly, so leave the heading alone there.
         if (aim != null && here.distance(aim) >= AIM_MIN_RANGE_IN) {
-            double desired = Math.atan2(aim.y - here.y, aim.x - here.x);
+            double desired = shot == null ? Math.atan2(aim.y - here.y, aim.x - here.x) : shot.heading;
             double error = Math.atan2(Math.sin(desired - heading), Math.cos(desired - heading));
             errorDeg = Math.toDegrees(error);
             if (Math.abs(error) >= HEADING_TOLERANCE_RAD) turn = -(AIM_P * error + Math.signum(error) * AIM_KS);
@@ -267,10 +291,28 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(1.0, FOLLOW_POWER_CAP)) : 0;
     }
     private void startSegment(Pose current) {
-        Point endpoint = target.route.get(segment);
-        Pose end = pose(endpoint, target.heading);
-        follower.follow(Paths.line(current, end).linear(current, end));
+        com.pedropathing.paths.Path path;
+        if (curveRoute.continuous && curveRoute.points.size() > 2) {
+            Pose[] controls = new Pose[curveRoute.points.size()];
+            for (int i = 0; i < controls.length; i++) controls[i] = pose(curveRoute.points.get(i), target.heading);
+            path = Paths.curve(controls);
+        } else {
+            Point endpoint = curveRoute.continuous ? target.point : target.route.get(segment);
+            path = Paths.line(current, pose(endpoint, target.heading));
+        }
+        final Cell pathCell = plannedCell;
+        // A geometric interpolator faces the hive throughout the curve, including live velocity lead.
+        path = path.heading(com.pedropathing.paths.interpolator.Interpolator.geometric((curve, t) -> {
+            com.pedropathing.math.Vector2D point = curve.get(t);
+            return ShotPhysics.lead(velocity, ShootingZone.aimPoint(alliance(), pathCell),
+                    new Point(point.x(), point.y())).heading;
+        }));
+        follower.follow(path);
         segmentStarted = System.nanoTime();
+    }
+    @Override protected double shootRpm() {
+        return gamepad1.left_trigger > 0.5 && DYNAMIC_RPM && shot != null && !failed
+                ? ShotPhysics.rpmFor(shot.distance) : 2300;
     }
     @Override protected void stopDriveAssist() {
         try { cancel(); } finally { if (camera != null) camera.stop(); }
