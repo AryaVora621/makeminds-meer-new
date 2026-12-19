@@ -93,7 +93,7 @@ Not verified: robot motion, hardware configuration, tracking origin, actual enve
 - Shooting pose = the autonomous shot pose (owner: "it works"): red AUDIENCE cell (56, 8) facing 90 deg; red FAR
   cell (56, 136) facing 270; blue FAR (88, 136) facing 270; blue AUDIENCE (88, 8) facing 90. Only the first is
   proven on the robot; the other three are its mirror images. In the zone, follow holds that exact heading.
-- Start pose = the same placement as the autos: red (56, 8, 90), blue (88, 136, 270), robot against the wall. Y re-zeroes there.
+- Start pose = where the autos END (owner): red (9, 97) facing 180 deg; blue is the 180 deg rotation, (135, 47) facing 0. Y re-zeroes there.
 - Walls: the robot centre may come within 7.5 in of a wall (the autos already sit at 8). The truss keep-out still
   uses the half diagonal plus 3 in.
 - Deploy over robot Wi-Fi: `FTC_REPO=/Volumes/extraDisk/MakEMinds/makeminds-meer-new ftcBuild` (ftcBuild alone builds Sigmaz).

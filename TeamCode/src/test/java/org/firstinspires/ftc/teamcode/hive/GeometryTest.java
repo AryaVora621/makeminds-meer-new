@@ -83,12 +83,15 @@ public class GeometryTest {
             assertEquals(47.517,Math.abs(o.y-t.point.y),1e-9);
             assertTrue(Math.sin(t.heading)*(o.y-t.point.y)>0);
         }
-        // From the start pose the robot is already in the zone for the near cell and has a clear route to the far one.
+        // From where the autos end (9, 97) and its blue rotation (135, 47) every shot pose has a clear route.
         TrussAvoid avoid = TrussAvoid.forRobot();
-        assertEquals(2,ShootingZone.plan(Alliance.RED,Cell.AUDIENCE,new Point(56,8),avoid).route.size());
-        ShootingZone.Target far = ShootingZone.plan(Alliance.RED,Cell.FAR,new Point(56,8),avoid);
-        assertNotNull(far);
-        for(int i=1;i<far.route.size();i++) assertTrue(avoid.clear(far.route.get(i-1),far.route.get(i)));
+        Point[] starts = {new Point(9,97), new Point(135,47)};
+        Alliance[] alliances = {Alliance.RED, Alliance.BLUE};
+        for (int k=0;k<2;k++) for (Cell cell:new Cell[]{Cell.FAR,Cell.AUDIENCE}) {
+            ShootingZone.Target t = ShootingZone.plan(alliances[k],cell,starts[k],avoid);
+            assertNotNull(t);
+            for(int i=1;i<t.route.size();i++) assertTrue(avoid.clear(t.route.get(i-1),t.route.get(i)));
+        }
     }
     @Test public void driverAlwaysWinsAndMustReleaseToRearm() {
         DriverOverride driver=new DriverOverride();

@@ -20,10 +20,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     public static double HEADING_TOLERANCE_RAD = Math.toRadians(2);
     public static double WAYPOINT_TOLERANCE_IN = 0.25;
     public static double PATH_TIMEOUT_S = 20;
-    // Same placement as the autos (robot against the wall at the shot pose), so the drivers place it the way they
-    // already do and the pose matches the one the proven shot was made from. Blue is the 180 deg rotation.
-    public static double RED_START_X = 56, RED_START_Y = 8, RED_START_HEADING_DEG = 90;
-    public static double BLUE_START_X = 88, BLUE_START_Y = 136, BLUE_START_HEADING_DEG = 270;
+    // TeleOp starts where the autos finish (owner 2026-12-19): AutoShootPark and AutoSimpleRed both end at
+    // (9, 97) facing 180 deg. Blue is the 180 deg rotation of that about the field centre (no blue auto exists yet).
+    public static double RED_START_X = 9, RED_START_Y = 97, RED_START_HEADING_DEG = 180;
+    public static double BLUE_START_X = 135, BLUE_START_Y = 47, BLUE_START_HEADING_DEG = 0;
     protected abstract Alliance alliance();
     @Override public void runOpMode() {
         try { super.runOpMode(); }
