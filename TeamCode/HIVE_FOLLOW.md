@@ -48,7 +48,7 @@ Read-only CAD root: `/Volumes/extraDisk/MakEMinds/maxbot`.
 
 `TRACKING_CAD_X_MM`, `TRACKING_CAD_Y_MM`, `TRACKING_TO_BODY_CENTER_IN` are NaN PLACEHOLDERs. Camera left = (trackingX +137.9)/25.4, camera forward = (trackingY +175.5)/25.4. Shooter left = (trackingX +134.0)/25.4. +left is opposite CAD +X because robot forward is CAD -Y. No silently assumed center offset. These formulas cannot yield usable numeric offsets until the configured tracking point is measured.
 
-Shot heading uses atan2(targetY-robotY,targetX-robotX) - asin(shooterLeft/range), so the offset shot ray passes through the opening. Zero fixed forward shooter yaw is required by the current implementation. A nonzero yaw or movable turret requires an explicit aiming-model extension, not merely unlocking a flag. Camera XY offsets are exposed but not used for tag height, which needs only height and pitch. No Limelight global pose correction exists: the tags are on moving hive cells and a valid dynamic field-pose model was not established.
+Shot heading uses atan2(targetY-robotY,targetX-robotX) - asin(shooterLeft/range), so the offset shot ray passes through the opening. Zero fixed forward shooter yaw is required by the current implementation. A nonzero yaw or movable turret requires an explicit aiming-model extension, not merely unlocking a flag. Camera XY offsets are exposed but not used for tag height, which needs only height and pitch. Moving-tag translation correction is now available using the state-specific map described under Relocalization, not a fixed Limelight global pose.
 
 ## Shooting zone and truss planner
 
@@ -79,6 +79,16 @@ Shot heading uses atan2(targetY-robotY,targetX-robotX) - asin(shooterLeft/range)
 6. Calibrate shots manually. Do not infer scoring readiness from compilation or unit tests.
 
 Not verified: robot motion, hardware configuration, tracking origin, actual envelope, dynamic obstacle avoidance, ballistic success, Limelight pipeline/firmware, real stopping distance, localization drift, or competition-rule compliance beyond the cited geometry. No robot, Control Hub, adb device, nano, or aiserver was accessed.
+
+## Relocalization
+
+`HiveFollowBase.RELOCALIZE_ENABLED=true` enables translation-only correction from raw Limelight camera-space tag positions in inches. Pinpoint heading is preserved. `TagMap` contains both tip states for IDs 30-45 from Sigmaz commit `29f0410`. Only our alliance's hive is used because the other hive can tip independently. The detector latch or dpad override chooses the UP cell; UNKNOWN refuses correction. A fixed MegaTag/botpose map is not used.
+
+Camera axes are right/down/forward, with 24 degree upward pitch and zero roll. The camera offset from the robot centre is 0.154 in left, 1.004 in forward and 13.07 in high (using the existing mount constants). Pedro heading is CCW from +x; at heading zero, robot forward is +x and left is +y.
+
+Tunables in `Relocalizer`: `MIN_TAGS=2` distinct IDs, `MAX_SPREAD_IN=3` maximum distance of any per-tag estimate from the coordinate-wise median, `HEIGHT_TOLERANCE_IN=3` for every tag, `MAX_JUMP_IN=24`, `STABLE_FRAMES=3` distinct exposures agreeing pairwise within `STABLE_DISTANCE_IN=2`, `MAX_SPEED_IN_S=1`, and `MAX_TURN_RAD_S=5 degrees/s`. Corrections must lie in [0,144] on both axes. Speed and turn rate are measured from odometry samples. Stale frames, invalid 3D data, wrong heights, motion and active following/holding prevent application. A correction clears the target so planning uses the corrected pose. Vision exceptions do not disable driving. `Reloc` reports a fix and moved distance or the current refusal/stability status.
+
+On the robot, park the robot centre at a taped known spot with independently checked heading, release A, select the actual UP cell, and compare the `Reloc` fix and `Hive pose` with the tape measure. Repeat for both tip states and alliances, then deliberately select the wrong state and verify the height refusal. Confirm motion and following suppress corrections before trying a route. Real-field sticker placement, optical calibration and runtime integration are unverified; nothing in this change ran on a robot. Disable `RELOCALIZE_ENABLED` if surveyed positions disagree.
 
 ## Owner decisions (2026-12-19)
 

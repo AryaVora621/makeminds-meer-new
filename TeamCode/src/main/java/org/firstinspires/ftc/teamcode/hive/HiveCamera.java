@@ -18,6 +18,8 @@ public final class HiveCamera {
     private final Limelight3A camera;
     public String tagsSeen = "none";
     public boolean fresh;
+    public long frameId;
+    public final List<Relocalizer.Observation> observations = new ArrayList<>();
     private HiveCamera(Limelight3A camera) { this.camera = camera; }
     public static HiveCamera tryCreate(HardwareMap map) {
         Limelight3A camera = null;
@@ -33,6 +35,7 @@ public final class HiveCamera {
     }
     public void update(HiveCellDetector detector, Alliance alliance) {
         fresh = false;
+        observations.clear();
         tagsSeen = "stale/no frame";
         try {
             LLResult r = camera.getLatestResult();
@@ -45,10 +48,12 @@ public final class HiveCamera {
                 Position p = pose == null ? null : pose.getPosition();
                 if (p != null && p.z > 0 && Double.isFinite(p.z) && Double.isFinite(p.y)) {
                     Position in = p.toUnit(DistanceUnit.INCH);
+                    observations.add(new Relocalizer.Observation(f.getFiducialId(), in.x, in.y, in.z));
                     tags.add(HiveCellDetector.Tag.with3d(f.getFiducialId(), f.getTargetYDegrees(), -in.y, in.z));
                 } else tags.add(HiveCellDetector.Tag.angleOnly(f.getFiducialId(), f.getTargetYDegrees()));
             }
-            detector.update(tags, alliance, Double.doubleToLongBits(r.getTimestamp()));
+            frameId = Double.doubleToLongBits(r.getTimestamp());
+            detector.update(tags, alliance, frameId);
             tagsSeen = ids.length() == 0 ? "none" : ids.toString();
             fresh = true;
         } catch (Exception ignored) {

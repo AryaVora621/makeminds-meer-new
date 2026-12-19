@@ -14,6 +14,11 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 public abstract class HiveFollowBase extends GamepadAntiDrive {
     // Set false to lock follow off again (normal driving keeps working).
     public static boolean GEOMETRY_VERIFIED = true;
+    public static boolean RELOCALIZE_ENABLED = true;
+    private final Relocalizer relocalizer = new Relocalizer();
+    private Pose previousOdometry;
+    private long previousOdometryTime;
+    private String lastRelocalization = "none";
     public static double FOLLOW_POWER_CAP = 0.20;
     public static double STICK_DEADBAND = 0.10;
     public static double HEADING_P = 0.8;
@@ -97,6 +102,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         telemetry.addData("Detector", detector.status());
         telemetry.addData("Tags seen", camera == null ? "camera missing" : camera.tagsSeen);
         telemetry.addData("Follow", state);
+        telemetry.addData("Reloc", relocalizer.status + "; last: " + lastRelocalization);
         if (follower != null && !failed) {
             Pose p = follower.pose();
             telemetry.addData("Hive pose", "%.1f %.1f %.1f deg", p.x(), p.y(), Math.toDegrees(p.heading()));
@@ -120,6 +126,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         // Updating only localization during manual drive prevents the follower from writing drive power.
         follower.localizer.update();
         if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); }
+        updateRelocalization(rezero);
         if (!engaged) return manual("DRIVER (release A to re-arm after stick takeover)");
         if (camera == null) return manual("FOLLOW DISABLED: limelight not configured");
         if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
@@ -166,6 +173,39 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         follower.update();
         state = "PATH segment " + segment + "/" + (target.route.size()-1);
         return true;
+    }
+    private void updateRelocalization(boolean rezero) {
+        try {
+            Pose current = follower.pose();
+            long now = System.nanoTime();
+            double dt = (now - previousOdometryTime) / 1e9;
+            double speed = previousOdometry == null || dt <= 0 ? Double.POSITIVE_INFINITY
+                    : Math.hypot(current.x()-previousOdometry.x(), current.y()-previousOdometry.y()) / dt;
+            double turn = previousOdometry == null || dt <= 0 ? Double.POSITIVE_INFINITY
+                    : Math.atan2(Math.sin(current.heading()-previousOdometry.heading()),
+                    Math.cos(current.heading()-previousOdometry.heading())) / dt;
+            previousOdometry = pose(new Point(current.x(), current.y()), current.heading());
+            previousOdometryTime = now;
+            if (rezero || !RELOCALIZE_ENABLED || camera == null || !camera.fresh) {
+                relocalizer.reset(rezero ? "Staging reset" : !RELOCALIZE_ENABLED ? "Disabled" : "Camera stale/missing");
+                return;
+            }
+            Cell cell = override == Cell.UNKNOWN ? detector.latched() : override;
+            Relocalizer.Fix fix = Relocalizer.solve(camera.observations, alliance(), cell,
+                    current.x(), current.y(), current.heading());
+            if (relocalizer.ready(fix, camera.frameId, cell, speed, turn,
+                    !follower.following() && !follower.holding())) {
+                follower.setPose(pose(new Point(fix.x, fix.y), current.heading()));
+                target = null;
+                plannedCell = Cell.UNKNOWN;
+                previousOdometry = pose(new Point(fix.x, fix.y), current.heading());
+                lastRelocalization = String.format(java.util.Locale.US,
+                        "Fix %.2f %.2f, %d tags, moved %.2f in", fix.x, fix.y, fix.tags, fix.jump);
+            }
+        } catch (Exception e) {
+            // Vision failure must never disable the existing driver or follow controls.
+            relocalizer.reset("Vision fault: " + e.getClass().getSimpleName());
+        }
     }
     private double cap() {
         return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(0.35, FOLLOW_POWER_CAP)) : 0;
