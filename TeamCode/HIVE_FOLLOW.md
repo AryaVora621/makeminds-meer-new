@@ -185,3 +185,16 @@ Telemetry shows effective range, time, angular lead, actual RPM target and READY
 New tuning values are all listed above. Existing PIPELINE=0 remains a pipeline configuration PLACEHOLDER; existing secondary 3D thresholds remain PLACEHOLDERs. No new unsupported launch-angle placeholder was needed. First verify tx/ty signs and state/pose telemetry while stationary, then trigger release/turn takeover and mirrored shots with a clear field. Treat the one-inch margin and full power as requiring physical tracking checks. Only the red audience shot is proven by prior owner feedback.
 
 Mac-local JUnit and debug assembly passed. No robot, Control Hub, adb device or remote host was accessed. No autos, Pedro constants or Gradle files were edited.
+
+## Trigger swap, auto shot, speed profile, intake (2026-12-19, third robot run)
+
+- RIGHT TRIGGER (hold): drive to the shot spot, aim, and shoot by itself once it is on the spot, aimed within 2 deg and
+  the flywheel is within 75 RPM of target (`AUTO_SHOOT_AT_SPOT`, `AUTO_SHOOT_RPM_TOLERANCE`). With the left stick moved
+  it is the heading lock instead (no automatic shot while driving).
+- LEFT TRIGGER: open the gate and feed immediately, whatever the robot is doing.
+- Speed: beyond `BOOST_DISTANCE_IN` (30 in) from the target the follower's output is scaled up to full power; inside,
+  the power limit eases off exponentially, `SLOWDOWN_MIN + (1 - SLOWDOWN_MIN) * (1 - exp(-distance / SLOWDOWN_TAU_IN))`
+  (0.30, 15 in). If it overshoots the spot raise `BOOST_DISTANCE_IN` or lower `SLOWDOWN_TAU_IN`; if it crawls in, lower `SLOWDOWN_MIN`'s partner tau.
+- Intake and transfer run at 75 percent (`GamepadAntiDrive.INTAKE_IDLE_SCALE`) and at full power only while the gate
+  is open. This also applies to the plain GamepadAntiDrive TeleOp. The autos are unchanged.
+- The curve drive and tag relocalization worked on the robot in this run; the tip swap was not reached (battery).

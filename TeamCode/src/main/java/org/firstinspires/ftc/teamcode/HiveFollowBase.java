@@ -31,6 +31,12 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     public static double AUTO_POSE_MAX_AGE_S = 300;
     private String startSource = "?", cellSource = "?";
     // Full output requested after the second robot test.
+    // Speed profile (owner 2026-12-19): flat out while far, exponential slow-down into the target.
+    public static double BOOST_DISTANCE_IN = 30, SLOWDOWN_TAU_IN = 15, SLOWDOWN_MIN = 0.30;
+    public static boolean AUTO_SHOOT_AT_SPOT = true;
+    public static double AUTO_SHOOT_RPM_TOLERANCE = 75;
+    private boolean autoShootReady;
+    private double remainingIn = Double.POSITIVE_INFINITY;
     public static double FOLLOW_POWER_CAP = 1.0;
     // Heading lock while the driver translates (shoot while moving): turn power per radian of error, a small
     // constant push so it does not stall just outside the tolerance, and a cap so the lock cannot starve translation.
@@ -81,7 +87,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         try {
             Follower configured = Constants.create(hardwareMap);
             follower = new Follower(configured.localizer,
-                    new CappedDrivetrain(configured.drivetrain, this::cap), configured.algorithm());
+                    new CappedDrivetrain(configured.drivetrain, this::cap, this::boost), configured.algorithm());
             // Odometry first: start from where the auto really stopped. Only fall back to the nominal auto end point
             // when no auto ran in this app session. The Limelight then corrects x/y whenever it has a good fix.
             double age = PoseStorage.ageSeconds();
@@ -103,7 +109,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
-        telemetry.addLine("Hold LEFT TRIGGER: path with sticks still, heading lock with translation. Turn cancels until release. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero.");
+        telemetry.addLine("RIGHT TRIGGER: go to shot spot, aim, shoot (left stick moved: heading lock). LEFT TRIGGER: shoot now. Turn stick cancels until release. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: re-zero.");
         telemetry.addData("Start pose", startSource);
         telemetry.addLine("Follow runs at up to 100 percent power.");
     }
@@ -160,11 +166,13 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         else if (gamepad1.dpad_down) override = Cell.AUDIENCE;
         else if (gamepad1.dpad_left) override = Cell.UNKNOWN;
         // Only the turn stick takes the robot away from the assist; the left stick now means "I drive, you aim".
-        boolean engaged = driver.engaged(gamepad1.left_trigger > 0.5, STICK_DEADBAND, turn);
+        boolean engaged = driver.engaged(gamepad1.right_trigger > 0.5, STICK_DEADBAND, turn);
+        autoShootReady = false;
+        remainingIn = Double.POSITIVE_INFINITY;
         boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
         boolean aimLock = engaged && translating;
         boolean zero = gamepad1.y;
-        boolean rezero = zero && !zeroWasDown && gamepad1.left_trigger <= 0.5
+        boolean rezero = zero && !zeroWasDown && gamepad1.right_trigger <= 0.5
                 && Math.max(Math.abs(forward), Math.max(Math.abs(strafe), Math.abs(turn))) <= STICK_DEADBAND;
         zeroWasDown = zero;
         if (failed || follower == null) return manual("FOLLOW DISABLED: follower fault");
@@ -182,7 +190,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         Point aim = ShootingZone.aimPoint(alliance(), activeCell());
         Pose shotPose = follower.pose();
         shot = aim == null ? null : ShotPhysics.lead(velocity, aim, new Point(shotPose.x(), shotPose.y()));
-        if (!engaged && !aimLock) return manual("DRIVER (hold LEFT TRIGGER for assist; release after turn takeover)");
+        if (!engaged && !aimLock) return manual("DRIVER (hold RIGHT TRIGGER: go to shot spot and shoot; LEFT TRIGGER: shoot now; release after turn takeover)");
         if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
         Cell cell = activeCell();
         if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: press dpad up or down");
@@ -206,6 +214,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         }
         if (!avoid.free(here)) return manual("STOP: inside inflated keep-out or wall boundary");
         double distance = here.distance(target.point);
+        remainingIn = distance;
         if (distance <= ShootingZone.TOLERANCE_IN) {
             follower.stop();
             // At rest on the proven shot line the lead heading equals the proven heading.
@@ -215,7 +224,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             power = Math.max(-cap(), Math.min(cap(), power));
             motors[0].setPower(power); motors[1].setPower(-power);
             motors[2].setPower(power); motors[3].setPower(-power);
-            state = "ZONE: heading only (no automatic feed)";
+            // At the spot, aimed and up to speed: the held right trigger is the driver's standing order to shoot.
+            autoShootReady = AUTO_SHOOT_AT_SPOT && Math.abs(error) < HEADING_TOLERANCE_RAD
+                    && Math.abs(shootRpm() - lastShooterRpm) <= AUTO_SHOOT_RPM_TOLERANCE;
+            state = autoShootReady ? "ZONE: aimed and at speed, SHOOTING" : "ZONE: lining up (heading / flywheel)";
             return true;
         }
         Point waypoint = curveRoute.continuous ? target.point : target.route.get(segment);
@@ -289,8 +301,17 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         state = String.format(java.util.Locale.US, "HEADING LOCK on %s cell, error %.1f deg", cell, errorDeg);
         return true;
     }
+    /** Full power far away, then an exponential ease-off into the target so it arrives without slamming. */
     private double cap() {
-        return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(1.0, FOLLOW_POWER_CAP)) : 0;
+        double top = Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(1.0, FOLLOW_POWER_CAP)) : 0;
+        if (!Double.isFinite(remainingIn)) return top;
+        double ease = SLOWDOWN_MIN + (1 - SLOWDOWN_MIN) * (1 - Math.exp(-remainingIn / SLOWDOWN_TAU_IN));
+        return top * Math.max(0, Math.min(1, ease));
+    }
+    private boolean boost() { return Double.isFinite(remainingIn) && remainingIn > BOOST_DISTANCE_IN; }
+    /** Left trigger shoots no matter what; the right trigger shoots by itself once the robot is on the spot. */
+    @Override protected boolean shootRequested() {
+        return gamepad1.left_trigger > 0.5 || (autoShootReady && gamepad1.right_trigger > 0.5);
     }
     private void startSegment(Pose current) {
         com.pedropathing.paths.Path path;
@@ -313,7 +334,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         segmentStarted = System.nanoTime();
     }
     @Override protected double shootRpm() {
-        return gamepad1.left_trigger > 0.5 && DYNAMIC_RPM && shot != null && !failed
+        return gamepad1.right_trigger > 0.5 && DYNAMIC_RPM && shot != null && !failed
                 ? ShotPhysics.rpmFor(shot.distance) : 2300;
     }
     @Override protected void stopDriveAssist() {

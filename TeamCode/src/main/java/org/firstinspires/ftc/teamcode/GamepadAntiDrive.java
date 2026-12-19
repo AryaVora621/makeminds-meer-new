@@ -14,7 +14,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *
  *   left stick     drive forward/back and strafe left/right (robot-centric)
  *   right stick X  turn
- *   right bumper   press: intake + transfer on/off (off at start)
+ *   right bumper   press: intake + transfer on/off (off at start), at 75 percent power; full power while the gate is open
  *   left bumper    press: outtake on/off (ON at start, holds SHOOT_RPM with P + F speed control)
  *   right trigger  held down: gate open; intake/transfer run at GATE_OPEN_PAUSE_POWER for GATE_OPEN_PAUSE_S,
  *                  then feed at full power; released: gate closed
@@ -55,6 +55,13 @@ public class GamepadAntiDrive extends LinearOpMode {
     static final double GATE_OPEN_PAUSE_POWER = 0.0; // intake/transfer power during the pause (0 = stopped)
 
     protected double shootRpm() { return SHOOT_RPM; }
+    // Owner 2026-12-19: run the intake 25 percent slower all the time, full power only while shooting (gate open).
+    static final double INTAKE_IDLE_SCALE = 0.75;
+    /** Last measured flywheel speed, for subclasses that decide when a shot is ready. */
+    protected double lastShooterRpm;
+    /** What opens the gate and feeds. Subclasses may move it to another control or add an automatic shot. */
+    protected boolean shootRequested() { return gamepad1.right_trigger > TRIGGER_PRESS_THRESHOLD; }
+
     protected void initializeDriveAssist() {}
     protected boolean driveAssist(double forward, double strafe, double turn) { return false; }
     protected void stopDriveAssist() {}
@@ -115,7 +122,7 @@ public class GamepadAntiDrive extends LinearOpMode {
             rightBumperWasDown = rightBumper;
             leftBumperWasDown = leftBumper;
 
-            boolean gateOpen = gamepad1.right_trigger > TRIGGER_PRESS_THRESHOLD;
+            boolean gateOpen = shootRequested();
             if (gateOpen && !gateWasOpen) gateOpenTimer.reset();
             gateWasOpen = gateOpen;
             boolean pausing = gateOpen && gateOpenTimer.seconds() < GATE_OPEN_PAUSE_S;
@@ -125,11 +132,13 @@ public class GamepadAntiDrive extends LinearOpMode {
                 intake.setPower(GATE_OPEN_PAUSE_POWER);
                 transfer.setPower(GATE_OPEN_PAUSE_POWER);
             } else {
-                intake.setPower(feeding ? INTAKE_POWER : 0);
-                transfer.setPower(feeding ? TRANSFER_POWER : 0);
+                double feedScale = gateOpen ? 1.0 : INTAKE_IDLE_SCALE;
+                intake.setPower(feeding ? INTAKE_POWER * feedScale : 0);
+                transfer.setPower(feeding ? TRANSFER_POWER * feedScale : 0);
             }
 
             double shooterRpm = shooterA.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
+            lastShooterRpm = shooterRpm;
             double outtakePower = 0;
             if (outtakeOn && !shooterFaulted) {
                 outtakePower = OUTTAKE_F * shootRpm() + OUTTAKE_P * (shootRpm() - shooterRpm);
