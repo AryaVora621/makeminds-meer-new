@@ -50,7 +50,7 @@ public class LimelightPipelineInspect extends LinearOpMode {
         }
         limelight.setPollRateHz(50);
         limelight.start();
-        int pipeline = 0, scroll = 0;
+        int pipeline = 8, scroll = 0;
         limelight.pipelineSwitch(pipeline);
         List<String> settings = new ArrayList<>();
         settings.add("press B to read this pipeline's settings");

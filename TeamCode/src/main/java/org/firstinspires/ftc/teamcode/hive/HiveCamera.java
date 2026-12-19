@@ -13,7 +13,9 @@ import java.util.List;
 
 /** Adapter ported from Sigmaz; moving hive tags are deliberately never used as fixed field localization. */
 public final class HiveCamera {
-    public static int PIPELINE = 0; // PLACEHOLDER: configure 36h11, 3.25 inch tags, Full 3D.
+    // Found on the robot 2026-12-19 with Limelight Pipeline Inspect: 0, 1 and 8 are AprilTag pipelines and only 8
+    // (exposure 622, no ID filter, 92 fps) actually reported the hive tags in the practice space lighting.
+    public static int PIPELINE = 8;
     public static double MAX_STALENESS_MS = 250;
     private final Limelight3A camera;
     public String tagsSeen = "none";
