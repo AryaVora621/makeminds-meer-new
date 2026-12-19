@@ -40,13 +40,14 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     private double planMs, assistMs, assistMaxMs;
     public static double ESCAPE_POWER = 0.45, DIRECT_P = 0.08, DIRECT_MIN_POWER = 0.22, FINAL_APPROACH_IN = 8;
     public static boolean AUTO_SHOOT_AT_SPOT = true;
-    public static double AUTO_SHOOT_RPM_TOLERANCE = 75;
+    public static double AUTO_SHOOT_RPM_TOLERANCE = 120;
     private boolean autoShootReady;
     private double remainingIn = Double.POSITIVE_INFINITY;
     // Owner 2026-12-19: save the battery. Assisted driving tops out at 75 percent, and the flywheel idles at
     // 55 percent of shot speed unless a trigger is held or the robot is near its shot spot.
     public static double FOLLOW_POWER_CAP = 0.75;
-    public static double IDLE_RPM_SCALE = 0.55, NEAR_SHOT_IN = 36;
+    public static double IDLE_RPM_SCALE = 0.55, NEAR_SHOT_IN = 48;
+    private boolean aimLockActive;
     public static double TIP_INFER_MAX_SPEED_IN_S = 4, TIP_INFER_MAX_TURN_DEG_S = 20;
     private boolean nearShot;
     // Heading lock while the driver translates (shoot while moving): turn power per radian of error, a small
@@ -164,6 +165,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         assistMs = (System.nanoTime() - assistStart) / 1e6;
         assistMaxMs = Math.max(assistMaxMs * 0.995, assistMs);
         telemetry.addData("Follow", state);
+        telemetry.addData("Shoot", "LT %s, auto %s, flywheel %.0f of %.0f (%s)", gamepad1.left_trigger > 0.5 ? "HELD" : "up",
+                autoShootReady ? "READY" : "no", lastShooterRpm, shootRpm(),
+                gamepad1.right_trigger > 0.5 || gamepad1.left_trigger > 0.5 ? "trigger" : nearShot ? "near spot" : "idle");
         telemetry.addData("Assist loop", "%.1f ms now, %.0f ms recent worst, last plan %.1f ms", assistMs, assistMaxMs, planMs);
         telemetry.addData("Reloc", relocalizer.status + "; last: " + lastRelocalization);
         if (follower != null && !failed) {
@@ -188,6 +192,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         remainingIn = Double.POSITIVE_INFINITY;
         boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
         boolean aimLock = engaged && translating;
+        aimLockActive = aimLock;
         boolean zero = gamepad1.y;
         boolean rezero = zero && !zeroWasDown && gamepad1.right_trigger <= 0.5
                 && Math.max(Math.abs(forward), Math.max(Math.abs(strafe), Math.abs(turn))) <= STICK_DEADBAND;
@@ -203,7 +208,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         Cell nearCell = activeCell();
         ShootingZone.Target nearSpot = ShootingZone.known(alliance(), nearCell);
         nearShot = nearSpot != null && new Point(observed.x(), observed.y()).distance(nearSpot.point) < NEAR_SHOT_IN;
-        if (camera != null && camera.fresh) angleDetector.update(camera.angles, alliance(),
+        // Under the hive the camera looks straight up at the tags from a foot or two away: never decide from that.
+        TrussAvoid box = avoid == null ? TrussAvoid.forRobot() : avoid;
+        boolean underHive = observed.x() > box.minX && observed.x() < box.maxX && observed.y() > box.minY && observed.y() < box.maxY;
+        if (camera != null && camera.fresh && !underHive) angleDetector.update(camera.angles, alliance(),
                 new Point(observed.x(), observed.y()), observed.heading(), camera.frameId, System.nanoTime()/1e9);
         else angleDetector.stale();
         com.pedropathing.math.Velocity measured = follower.localizer.velocity();
@@ -265,8 +273,10 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motors[0].setPower(power); motors[1].setPower(-power);
             motors[2].setPower(power); motors[3].setPower(-power);
             // At the spot, aimed and up to speed: the held right trigger is the driver's standing order to shoot.
+            // The speed loop settles a little above target (2357 for 2300 on the robot), so "at speed" is lopsided.
+            double rpmError = lastShooterRpm - shootRpm();
             autoShootReady = AUTO_SHOOT_AT_SPOT && Math.abs(error) < HEADING_TOLERANCE_RAD
-                    && Math.abs(shootRpm() - lastShooterRpm) <= AUTO_SHOOT_RPM_TOLERANCE;
+                    && rpmError >= -AUTO_SHOOT_RPM_TOLERANCE && rpmError <= 3 * AUTO_SHOOT_RPM_TOLERANCE;
             state = autoShootReady ? "ZONE: aimed and at speed, SHOOTING" : "ZONE: lining up (heading / flywheel)";
             return true;
         }
@@ -400,7 +410,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     @Override protected double shootRpm() {
         boolean assist = gamepad1.right_trigger > 0.5, shooting = gamepad1.left_trigger > 0.5;
         if (!assist && !shooting && !nearShot) return 2300 * IDLE_RPM_SCALE;
-        return assist && DYNAMIC_RPM && shot != null && !failed ? ShotPhysics.rpmFor(shot.distance) : 2300;
+        // The proven 2300 as soon as a trigger is held or the robot is near its spot. The distance-based speed is only
+        // for shots taken while driving in the heading lock; changing the target on the way in upset the fixed shot.
+        return assist && aimLockActive && DYNAMIC_RPM && shot != null && !failed ? ShotPhysics.rpmFor(shot.distance) : 2300;
     }
     @Override protected void stopDriveAssist() {
         try { cancel(); } finally { if (camera != null) camera.stop(); }

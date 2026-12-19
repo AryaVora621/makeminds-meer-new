@@ -230,3 +230,15 @@ planning time. If "recent worst" is above about 100 ms on the robot, tell the ag
 - UP cell: 6 agreeing frames before the latch changes (was 3); a tip is only inferred while the robot is nearly still
   (under 4 in/s and 20 deg/s) and after 1.0 s without tags (was 0.6 s, moving or not).
 - Curve search: smallest push first, first clear curve wins, 80 ms budget.
+
+## Close-range tag guard and shot speed (2026-12-19, sixth robot run)
+
+- Owner report: the robot shuttled back and forth right under the lowered cell's tags. Cause in the code: close-up,
+  steep views were solved as the wrong cell, the target flipped to the other side, and the new lane under the hive
+  took it straight back under the tags. Now: tags seen steeper than 40 deg above level (`MAX_ELEVATION_DEG`, pitch + ty)
+  are not used at all; the tag spacing must match the assumed height within 18 percent (`SCALE_TOLERANCE`), which is a
+  range estimate that does not depend on the height guess; and vision is ignored while odometry is inside the truss box.
+- Flywheel: exactly 2300 RPM as soon as either trigger is held or the robot is within 48 in of its shot spot. The
+  distance-based speed is used only in the heading lock while driving. Automatic shot fires when the flywheel is
+  between 120 below and 360 above target (the speed loop settles about 60 above on the robot).
+- New "Shoot" telemetry line: left trigger state, automatic shot readiness, flywheel speed and why it is at that speed.

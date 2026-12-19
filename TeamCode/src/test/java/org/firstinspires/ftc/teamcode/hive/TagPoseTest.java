@@ -50,8 +50,11 @@ public class TagPoseTest {
     }
     @Test public void roundTripsIndependentOfOdometryAndPreservesTrustedHeading() {
         boolean saved = TagAngles.PITCH_TRIM_ENABLED;
+        double savedElevation = TagAngles.MAX_ELEVATION_DEG;
         try {
             TagAngles.PITCH_TRIM_ENABLED = false;
+            // Pure maths round trip from poses that include close-up views; the close-range guard has its own test.
+            TagAngles.MAX_ELEVATION_DEG = 90;
             for(Alliance a : Alliance.values()) for(Cell c : new Cell[]{Cell.AUDIENCE,Cell.FAR})
                 for(double offset : new double[]{-.4,0,.4}) {
                     Point robot = new Point(a==Alliance.RED?62:82,c==Cell.AUDIENCE?8:136);
@@ -65,7 +68,7 @@ public class TagPoseTest {
                     Relocalizer.Fix lostHeading = Relocalizer.solve(p,robot.x,robot.y,h+.5);
                     assertTrue(lostHeading.valid); assertTrue(lostHeading.fullReset);
                 }
-        } finally { TagAngles.PITCH_TRIM_ENABLED = saved; }
+        } finally { TagAngles.MAX_ELEVATION_DEG = savedElevation; TagAngles.PITCH_TRIM_ENABLED = saved; }
     }
     @Test public void sameClusterCannotFullResetAndKeepsConfiguredPitch() {
         List<TagAngles.Observation> obs = project(Alliance.RED,Cell.AUDIENCE,new Point(62,8),Math.PI/2);
@@ -73,5 +76,23 @@ public class TagPoseTest {
         TagAngles.Hypothesis p = TagAngles.solve(obs,Alliance.RED,Cell.AUDIENCE,new Point(9,97),Math.PI);
         assertTrue(p.reason,p.possible); assertEquals(0,p.pitchTrim,0); assertEquals(3.75,p.baseline,1e-6);
         assertFalse(Relocalizer.solve(p,9,97,Math.PI).valid);
+    }
+    @Test public void closeUpAndWrongHeightViewsAreRefused() {
+        // The recorded frame, but with every tag 8 degrees higher in the picture: the robot would be right under
+        // the hive, where the solve is not trusted for either cell.
+        java.util.List<TagAngles.Observation> steep = java.util.Arrays.asList(
+                new TagAngles.Observation(36, 0.1, 19.3), new TagAngles.Observation(33, -6.7, -0.4),
+                new TagAngles.Observation(32, -3.9, -0.4), new TagAngles.Observation(30, 3.0, -0.4));
+        for (HiveCellDetector.Cell c : new HiveCellDetector.Cell[]{HiveCellDetector.Cell.AUDIENCE, HiveCellDetector.Cell.FAR})
+            assertFalse(TagAngles.solve(steep, Alliance.RED, c, new FieldConstants.Point(9, 97), Math.PI).possible);
+        // One lowered cluster alone (tags 33, 32, 30 of the recorded frame): the spacing only fits the lowered height,
+        // so the FAR-up reading of the same tags is refused instead of being a coin toss.
+        java.util.List<TagAngles.Observation> lowOnly = java.util.Arrays.asList(
+                new TagAngles.Observation(33, -6.7, -8.4), new TagAngles.Observation(32, -3.9, -8.4),
+                new TagAngles.Observation(30, 3.0, -8.4));
+        TagAngles.Hypothesis aud = TagAngles.solve(lowOnly, Alliance.RED, HiveCellDetector.Cell.AUDIENCE, new FieldConstants.Point(9, 97), Math.PI);
+        TagAngles.Hypothesis far = TagAngles.solve(lowOnly, Alliance.RED, HiveCellDetector.Cell.FAR, new FieldConstants.Point(9, 97), Math.PI);
+        assertTrue(aud.reason, aud.possible);
+        assertFalse(far.reason, far.possible);
     }
 }

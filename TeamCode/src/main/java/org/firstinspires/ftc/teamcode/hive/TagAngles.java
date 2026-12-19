@@ -15,6 +15,10 @@ public final class TagAngles {
     public static boolean TIP_INFERENCE_ENABLED = true;
     public static boolean PITCH_TRIM_ENABLED = true;
     public static double TIP_INFER_S = 1.0;
+    // Robot run 2026-12-19: right under the lowered cell the robot shuttled back and forth, because steep close-up
+    // views were solved as the wrong cell. Two guards: no solving from tags seen steeper than this (too close), and
+    // the tag spacing must agree with the assumed height (a wrong height stretches or shrinks the pattern by 1.6x).
+    public static double MAX_ELEVATION_DEG = 40, SCALE_TOLERANCE = 0.18, SCALE_MIN_BASELINE_IN = 5;
     public static double FOV_MARGIN_DEG = 3, MAX_VIEW_RANGE_IN = 90;
     public static final double HORIZONTAL_FOV_DEG = 54.5, VERTICAL_FOV_DEG = 42;
     public static final class Observation {
@@ -58,6 +62,9 @@ public final class TagAngles {
             TagMap.Entry e = entry(o.id, alliance);
             if (e != null) heights.add(c == Cell.AUDIENCE ? e.audienceZ : e.farZ);
         }
+        if (obs != null) for (Observation o : obs)
+            if (o != null && entry(o.id, alliance) != null
+                    && HiveCellDetector.CAMERA_PITCH_DEG + o.ty > MAX_ELEVATION_DEG) return no(c, "Tags too close (steep view)");
         Hypothesis best = fit(obs, alliance, c, 0);
         if (PITCH_TRIM_ENABLED && heights.size() > 1) for (int i = -12; i <= 12; i++) {
             Hypothesis trial = fit(obs, alliance, c, i * 0.25);
@@ -99,6 +106,12 @@ public final class TagAngles {
             for (double[] w : pairs) baseline = Math.max(baseline, Math.hypot(v[2]-w[2],v[3]-w[3]));
         }
         if (Math.hypot(dot,cross) < 1e-9) return no(c, "Degenerate baseline");
+        double spread = 0;
+        for (double[] v : pairs) spread += Math.pow(v[0]-vf,2) + Math.pow(v[1]-vl,2);
+        // Best-fit size of the seen pattern against the real one: 1.0 when the assumed tag height is right.
+        double patternScale = spread < 1e-9 ? 1 : Math.hypot(dot,cross) / spread;
+        if (baseline >= SCALE_MIN_BASELINE_IN && Math.abs(patternScale - 1) > SCALE_TOLERANCE)
+            return no(c, String.format(java.util.Locale.US, "Tag spacing does not fit this height (scale %.2f)", patternScale));
         // CCW heading maps robot forward/left into field x/y, without scale or odometry.
         double h = Math.atan2(cross,dot), co = Math.cos(h), si = Math.sin(h);
         double x = fx-co*vf+si*vl, y = fy-si*vf-co*vl, squared = 0;
