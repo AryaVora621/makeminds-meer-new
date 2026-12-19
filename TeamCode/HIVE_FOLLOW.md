@@ -80,12 +80,16 @@ Shot heading uses atan2(targetY-robotY,targetX-robotX) - asin(shooterLeft/range)
 
 Not verified: robot motion, hardware configuration, tracking origin, actual envelope, dynamic obstacle avoidance, ballistic success, Limelight pipeline/firmware, real stopping distance, localization drift, or competition-rule compliance beyond the cited geometry. No robot, Control Hub, adb device, nano, or aiserver was accessed.
 
-## Owner confirmations and open item (2026-12-19)
+## Owner decisions (2026-12-19)
 
-- Owner confirmed the Limelight lens height (332 mm, 13.07 in) and tilt (24 deg up) match the robot.
-- Still open, and the only thing keeping follow locked: the odometry tracking point in the CAD frame.
-  Proposed values, NOT applied (confirm on the robot first): `TRACKING_CAD_X_MM = -134.0` (robot centre line, same
-  plane as the shooter and the Pinpoint body), `TRACKING_CAD_Y_MM = -150.0` (midpoint of the front and rear drive
-  axles, the usual centre of rotation the Pedro tuner measures pod offsets from), `TRACKING_TO_BODY_CENTER_IN = 0.2`
-  (body centre is at CAD Y -145 for a 448 mm long frame with its front at -369). With these, the shooter sideways
-  offset is 0. After setting them, set `HiveFollowBase.GEOMETRY_VERIFIED = true` and run the first-run checklist.
+- Limelight lens height (332 mm, 13.07 in) and tilt (24 deg up) confirmed by the owner.
+- Every offset is measured from the actual centre of the robot (owner). In CAD: x -134.0 (centre line between the
+  inner panels), y -150.0 (midpoint of the front and rear wheel axles). Set in `hive/RobotGeometry.java`.
+  From that centre: shooter 0 in sideways; Limelight lens 0.15 in left, 1.00 in forward, 13.07 in up.
+- Odometry pods: `pedro/Constants.java` is unchanged (x 0.139 in, y -5.206 in, from the rotation tuner, so the pose is
+  already the centre of rotation). The CAD does not draw the pod wheels, so these could not be cross-checked. To check on
+  the robot: turn it 10 full turns on the spot by hand and confirm the reported x and y stay within about 1 in.
+- Follow is now ON (`HiveFollowBase.GEOMETRY_VERIFIED = true`) at a 20 percent power cap. Set it false to lock it off.
+- Known limit: the wall and truss margins use the robot's half diagonal plus 3 in (14.2 in). The auto's known shot
+  spot (56, 8) is closer to the wall than that, so follow cannot drive there; with the 40 in placeholder distance it
+  picks a spot 15 deg to either side of straight-on. Revisit once the real shot distance is measured.

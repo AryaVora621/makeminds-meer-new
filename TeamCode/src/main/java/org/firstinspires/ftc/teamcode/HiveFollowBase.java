@@ -12,7 +12,8 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /** Mechanism control remains inherited from GamepadAntiDrive, including its driver-only gate. */
 public abstract class HiveFollowBase extends GamepadAntiDrive {
-    public static boolean GEOMETRY_VERIFIED = false;
+    // Set false to lock follow off again (normal driving keeps working).
+    public static boolean GEOMETRY_VERIFIED = true;
     public static double FOLLOW_POWER_CAP = 0.20;
     public static double STICK_DEADBAND = 0.10;
     public static double HEADING_P = 0.8;
@@ -71,7 +72,7 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
         telemetry.addLine("Hold A: follow. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: staging re-zero.");
-        telemetry.addLine("Follow locked until CAD tracking point, yaw and field geometry are verified.");
+        telemetry.addLine("Follow is ON at a low power cap. First run: wheels off the ground.");
     }
 
     private void cancel() {

@@ -71,5 +71,16 @@ public class GeometryTest {
         assertTrue(driver.engaged(true,.1,0,0,0,0));
         assertFalse(driver.engaged(true,.1,0,0,0,.2));
     }
-    @Test public void unresolvedGeometryFailsClosed() { assertFalse(RobotGeometry.ready()); }
+    @Test public void offsetsAreFromRobotCentre() {
+        assertTrue(RobotGeometry.ready());
+        // Shooter is on the centre line; the lens is 3.9 mm left of it and 25.5 mm ahead of the robot centre.
+        assertEquals(0.0, RobotGeometry.shooterLeftIn(), 1e-9);
+        assertEquals(3.9 / 25.4, RobotGeometry.cameraLeftIn(), 1e-9);
+        assertEquals(25.5 / 25.4, RobotGeometry.cameraForwardIn(), 1e-9);
+    }
+    @Test public void unresolvedGeometryFailsClosed() {
+        double saved = RobotGeometry.TRACKING_CAD_X_MM;
+        try { RobotGeometry.TRACKING_CAD_X_MM = Double.NaN; assertFalse(RobotGeometry.ready()); }
+        finally { RobotGeometry.TRACKING_CAD_X_MM = saved; }
+    }
 }
