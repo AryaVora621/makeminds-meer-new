@@ -1,5 +1,7 @@
 # UP hive follow TeleOps
 
+Current behavior is specified in the final "Second-test rework" section. Earlier sections are retained as historical decisions, not current control instructions.
+
 ## Status and safety
 
 Both `Hive Follow RED` and `Hive Follow BLUE` compile against FTC SDK 12.0.0 and Pedro 3.0.2. This is NOT robot-verified. Follow is deliberately locked by `HiveFollowBase.GEOMETRY_VERIFIED = false` and NaN geometry placeholders. Manual driving and all existing mechanism controls remain available. Do not unlock until the measurements below are complete. No autonomous gate or feeding was added. The inherited shooter still starts ON at PLAY, exactly as GamepadAntiDrive does.
@@ -129,3 +131,47 @@ detected cell. Changed so odometry is always enough:
 - Tunables: `AIM_P` 1.6, `AIM_KS` 0.05, `AIM_TURN_CAP` 0.7, `HEADING_P` 1.6. If it oscillates, lower `AIM_P`; if it
   stops short of the target heading, raise `AIM_KS`. If it turns AWAY from the hive, the odometry heading is wrong.
 - Limelight config name confirmed by the owner: `limelight` (Ethernet, 172.29.0.28).
+
+## Second-test rework (2026-12-19, current behavior)
+
+### Controls and automatic swap
+
+LEFT TRIGGER above 0.5 is the only assist control. With translation sticks neutral it paths to the selected shot pose. Moving the left stick gives driver translation with heading lock and velocity lead. Right turn stick beyond 0.10 gives manual driving until the trigger is released, even if the turn stick is centered again. A has no function. Dpad up/down/left select FAR/AUDIENCE/AUTO. Y still resets to the nominal auto end pose with neutral sticks, now requiring the trigger released. Gate and feed remain exclusively driver controlled.
+
+A new TAGS or TIP INFERRED latch, or dpad override, immediately changes the aim and replaces an active route on the next loop. FAR uses the far-wall shot and AUDIENCE the audience-wall shot. Default remains AUDIENCE. A missing camera does not block odometry-based assist.
+
+### Tag-angle solution
+
+The primary detector needs only tag ID, tx and ty, not Full 3D. Camera ray is (tan(tx), tan(ty), 1) with image-up positive. Rotate by the 24 degree upward pitch, intersect the state-specific tag height above the 13.07 inch lens, then subtract the rotated camera offset to recover robot x/y. Heading always comes from Pinpoint. Both state hypotheses must have positive ray scale and every alliance tag must face the camera. Tag normals are (0,-0.5,-0.866) for AUDIENCE and (0,+0.5,-0.866) for FAR. Other-alliance IDs are ignored.
+
+Score = maximum distance of per-tag solutions from their coordinate-wise median + median distance from odometry. The winner must beat the other by SCORE_MARGIN_IN=2, unless the other is impossible. DEBOUNCE_FRAMES=3 distinct exposures latch it. FACING_MARGIN_IN=0.1 is a normal-dot-vector margin. The old 3D detector and tests remain; its latch is a secondary input only before an angle latch exists. Optional 3D retrieval failure cannot suppress angle observations.
+
+Relocalization uses the winning angle hypothesis only after it agrees with the latched cell. Existing minimum two distinct tags, 3 inch spread, 24 inch maximum jump, three stable exposures within 2 inches, maximum 1 in/s and 5 deg/s, in-field and not-following/holding gates remain. Dpad overrides change aim, not the measured hypothesis used for translation fixes.
+
+TIP_INFERENCE_ENABLED=true: after actual tags supporting the latch were seen, all alliance tags missing for TIP_INFER_S=0.6 seconds can flip the latch once. At least two tags must remain geometrically expected within the 54.5 x 42 degree view, inset by FOV_MARGIN_DEG=3, within MAX_VIEW_RANGE_IN=90 (3D camera range), and facing the camera. Duplicate exposures do not advance the timer. Stale/missing camera frames or losing expected visibility disarm inference until a fresh supporting sighting. A new sighting is required before another inferred flip. **Risk: another robot or object blocking all tags can cause a false tip inference.** Disable TIP_INFERENCE_ENABLED if this occurs.
+
+Telemetry includes camera presence/freshness, IDs and tx/ty, both hypothesis reasons and winning state, latch source, secondary detector state and localization refusal/stability/fix.
+
+### Curves and speed
+
+FOLLOW_POWER_CAP=1.0. Truss union is inflated by robot half diagonal + TRACKING_TO_BODY_CENTER_IN (0.25) + MARGIN_IN=1.0, exactly. Walls retain WALL_MIN_CENTER_IN=7.5. This is not dynamic obstacle avoidance.
+
+A direct clear route remains a line. Otherwise the existing shortest corner polyline supplies quadratic/cubic control points. Search outward X/Y corner pushes independently from 0 through MAX_PUSH_IN=120 in PUSH_STEP_IN=1 increments; choose the shortest sampled clear curve in this search. Control points may lie outside the walls, but the actual curve must not. SAMPLES=400 (hard minimum 200) checks all samples and connecting chords against the same inflated truss and walls. If no curve is clear, use the validated straight-leg route; invalid polylines return no route. This search is not a claim of globally optimal path length. All eight combinations of both auto ends and four shot poses produced continuous clear curves in tests, also checked at 2001 points.
+
+Pedro 3.0.2 supports Paths.curve(Pose...) and arbitrary order with at least three controls including endpoints. Current routes use degree two or three. Path.heading(Interpolator.geometric(...)) faces the aim point throughout the path with live velocity lead, rather than just interpolating endpoint headings. Path.facingPoint exists but has a fixed point and cannot incorporate live lead. Invalid pose, actual pose inside keep-out/walls, driver takeover and timeout remain enforced. Timeout is PATH_TIMEOUT_S (20) + curve length * PATH_SECONDS_PER_IN (0.15), per trip or fallback segment. Sampled clearance is not a guarantee of physical tracking clearance at full power.
+
+### Moving-shot model and calibration
+
+ShotPhysics uses GRAVITY_IN_S2=386.09, CALIBRATION_DISTANCE_IN=47.517, CALIBRATION_RPM=2300, TARGET_HEIGHT_IN=(53.47+65.59)/2=59.53. Exit speed is proportional to RPM, calibrated using the fixed-angle projectile equation at the proven distance. rpmFor(47.517) returns exactly 2300. MIN_RPM_RATIO=0.8 and MAX_RPM_RATIO=1.3 clamp output to 1840..2990 RPM; invalid/unreachable geometry returns finite nominal 2300 with a TOO CLOSE hint.
+
+CAD GEOMETRY_v44.md explicitly states the hood ends at +30 degrees and its forward exit tangent is 60 degrees. LAUNCH_ANGLE_DEG=60 is therefore CAD-derived, not an invented angle PLACEHOLDER. LAUNCH_HEIGHT_IN=(250.6+6+((48+101.81)/2)*sin(30 degrees))/25.4, about 11.58 inches, estimates the compressed ball centre at the arc exit with riser H=0 and slide=0. Wheel axis and floor alone would underestimate release height; first flywheel touch (ball centre z=182 mm) is not release. **The compressed-centre assumption, actual hood slide, riser setting and release angle must be measured/tuned on the robot.** Air drag, compression changes, spin and vertical robot velocity are not modeled.
+
+Pedro Localizer.velocity supplies Pinpoint field vx/vy in inches per second. Lead subtracts velocity times horizontal flight time from the aim point and iterates twice. Flight time uses the actual clamped commanded speed. Lead applies to driver translation lock, path heading and final heading hold. DYNAMIC_RPM=true enables range RPM only while LEFT TRIGGER is held; release or false returns exactly 2300. The only base-class mechanism change is protected shootRpm() in the existing P+F expression and target telemetry. No gate or feeding automation was added.
+
+Telemetry shows effective range, time, angular lead, actual RPM target and READY/TOO CLOSE/TOO FAR. READY means only that the ideal model is inside the RPM clamp, not that the flywheel is at speed, a trajectory is unobstructed, or a shot will score. Shooting toward the hive during travel around a truss is not guaranteed clear.
+
+### Tuning and verification
+
+New tuning values are all listed above. Existing PIPELINE=0 remains a pipeline configuration PLACEHOLDER; existing secondary 3D thresholds remain PLACEHOLDERs. No new unsupported launch-angle placeholder was needed. First verify tx/ty signs and state/pose telemetry while stationary, then trigger release/turn takeover and mirrored shots with a clear field. Treat the one-inch margin and full power as requiring physical tracking checks. Only the red audience shot is proven by prior owner feedback.
+
+Mac-local JUnit and debug assembly passed. No robot, Control Hub, adb device or remote host was accessed. No autos, Pedro constants or Gradle files were edited.

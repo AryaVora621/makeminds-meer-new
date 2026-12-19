@@ -54,6 +54,7 @@ public class GamepadAntiDrive extends LinearOpMode {
     static final double GATE_OPEN_PAUSE_S = 0.5;     // how long, seconds (0 = no pause)
     static final double GATE_OPEN_PAUSE_POWER = 0.0; // intake/transfer power during the pause (0 = stopped)
 
+    protected double shootRpm() { return SHOOT_RPM; }
     protected void initializeDriveAssist() {}
     protected boolean driveAssist(double forward, double strafe, double turn) { return false; }
     protected void stopDriveAssist() {}
@@ -131,7 +132,7 @@ public class GamepadAntiDrive extends LinearOpMode {
             double shooterRpm = shooterA.getVelocity() * 60.0 / SHOOTER_TICKS_PER_REV;
             double outtakePower = 0;
             if (outtakeOn && !shooterFaulted) {
-                outtakePower = OUTTAKE_F * SHOOT_RPM + OUTTAKE_P * (SHOOT_RPM - shooterRpm);
+                outtakePower = OUTTAKE_F * shootRpm() + OUTTAKE_P * (shootRpm() - shooterRpm);
                 outtakePower = Math.max(0.0, Math.min(1.0, outtakePower));
                 if (shooterRpm < SHOOTER_BACKWARDS_RPM) {
                     shooterFaulted = true;
@@ -149,7 +150,7 @@ public class GamepadAntiDrive extends LinearOpMode {
                 telemetry.addLine("OUTTAKE STOPPED: encoder reads backwards. Press left bumper twice to retry.");
             }
             telemetry.addData("Outtake", outtakeOn ? "ON" : "OFF");
-            telemetry.addData("Outtake RPM", "%.0f / %.0f target, power %.2f", shooterRpm, SHOOT_RPM, outtakePower);
+            telemetry.addData("Outtake RPM", "%.0f / %.0f target, power %.2f", shooterRpm, shootRpm(), outtakePower);
             telemetry.addData("Gate", gateOpen ? "OPEN" : "CLOSED");
             telemetry.update();
         }

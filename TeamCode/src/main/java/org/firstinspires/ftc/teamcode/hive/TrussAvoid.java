@@ -8,7 +8,7 @@ import org.firstinspires.ftc.teamcode.hive.FieldConstants.Point;
 
 /** Conservative whole-structure envelope includes the low rails, not just the four posts. */
 public final class TrussAvoid {
-    public static double MARGIN_IN = 3.0;
+    public static double MARGIN_IN = 1.0;
     private static final double CORNER_CLEARANCE_IN = 0.5;
     // How close the robot centre may come to a wall. The autos already park the centre at y 8 (shot pose, robot
     // against the wall) and x 9 (end pose), so 7.5 is a position the robot is known to reach. The half-diagonal
