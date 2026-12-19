@@ -15,9 +15,11 @@ public final class TrussAvoid {
     // radius is kept for the truss only: using it for walls made the proven shot pose unreachable.
     public static double WALL_MIN_CENTER_IN = 7.5;
     public final double minX, minY, maxX, maxY, wallMin, wallMax;
+    private final double inflation;
 
     public TrussAvoid(double radius) {
         if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("Invalid radius");
+        inflation = radius;
         minX = 47.27 - radius; maxX = 96.73 + radius;
         minY = 52.52 - radius; maxY = 91.48 + radius;
         wallMin = WALL_MIN_CENTER_IN; wallMax = FieldConstants.FIELD_SIZE_IN - WALL_MIN_CENTER_IN;
@@ -26,6 +28,26 @@ public final class TrussAvoid {
     public static TrussAvoid forRobot() {
         return new TrussAvoid(Math.hypot(RobotGeometry.WIDTH_IN, RobotGeometry.LENGTH_IN) / 2
                 + RobotGeometry.TRACKING_TO_BODY_CENTER_IN + MARGIN_IN);
+    }
+
+    /**
+     * Nearest legal point for a robot that is just inside the safety margin or past the wall limit, so the planner can
+     * lead it out instead of refusing to move (robot run 2026-12-19: follow stalled in place). Null when the pose is
+     * inside the truss itself, which means the pose is wrong and nothing should drive on it.
+     */
+    public Point escape(Point p) {
+        if (p == null || !p.finite()) return null;
+        double e = 1.0;
+        double x = Math.max(wallMin + e, Math.min(wallMax - e, p.x));
+        double y = Math.max(wallMin + e, Math.min(wallMax - e, p.y));
+        if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
+            double left = x - minX, right = maxX - x, down = y - minY, up = maxY - y;
+            double nearest = Math.min(Math.min(left, right), Math.min(down, up));
+            if (nearest > inflation) return null;
+            if (nearest == left) x = minX - e; else if (nearest == right) x = maxX + e;
+            else if (nearest == down) y = minY - e; else y = maxY + e;
+        }
+        return new Point(x, y);
     }
 
     public boolean free(Point p) {

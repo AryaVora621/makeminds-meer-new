@@ -198,3 +198,13 @@ Mac-local JUnit and debug assembly passed. No robot, Control Hub, adb device or 
 - Intake and transfer run at 75 percent (`GamepadAntiDrive.INTAKE_IDLE_SCALE`) and at full power only while the gate
   is open. This also applies to the plain GamepadAntiDrive TeleOp. The autos are unchanged.
 - The curve drive and tag relocalization worked on the robot in this run; the tip swap was not reached (battery).
+
+## Stall fix (2026-12-19)
+
+Owner report: with the assist trigger held the robot sometimes sat still until buttons were pressed. Three code paths
+could do that and are changed: (1) a pose just inside the truss margin or past the wall limit made planning refuse;
+it now backs straight out first (`ESCAPE`), and only refuses if the pose is inside the truss itself; (2) when the
+follower ended a few inches short the code stopped and replanned forever; it now closes the gap with a proportional
+drive (`FINAL APPROACH`) when the straight line is short and clear; (3) a brushed or drifting turn stick latched the
+assist off until the trigger was released; the takeover deadband is now 0.25. Which of these happened on the robot is
+not known: read the "Follow" line if it stalls again.

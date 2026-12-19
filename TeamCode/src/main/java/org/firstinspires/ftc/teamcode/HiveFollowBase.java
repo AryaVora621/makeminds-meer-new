@@ -33,6 +33,8 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     // Full output requested after the second robot test.
     // Speed profile (owner 2026-12-19): flat out while far, exponential slow-down into the target.
     public static double BOOST_DISTANCE_IN = 30, SLOWDOWN_TAU_IN = 15, SLOWDOWN_MIN = 0.30;
+    public static double TURN_TAKEOVER_DEADBAND = 0.25;
+    public static double ESCAPE_POWER = 0.45, DIRECT_P = 0.08, DIRECT_MIN_POWER = 0.14, FINAL_APPROACH_IN = 8;
     public static boolean AUTO_SHOOT_AT_SPOT = true;
     public static double AUTO_SHOOT_RPM_TOLERANCE = 75;
     private boolean autoShootReady;
@@ -166,7 +168,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         else if (gamepad1.dpad_down) override = Cell.AUDIENCE;
         else if (gamepad1.dpad_left) override = Cell.UNKNOWN;
         // Only the turn stick takes the robot away from the assist; the left stick now means "I drive, you aim".
-        boolean engaged = driver.engaged(gamepad1.right_trigger > 0.5, STICK_DEADBAND, turn);
+        // Wider than the drive deadband: a drifting or brushed turn stick used to latch the assist off until the
+        // trigger was released, which looked like the robot refusing to move.
+        boolean engaged = driver.engaged(gamepad1.right_trigger > 0.5, TURN_TAKEOVER_DEADBAND, turn);
         autoShootReady = false;
         remainingIn = Double.POSITIVE_INFINITY;
         boolean translating = Math.max(Math.abs(forward), Math.abs(strafe)) > STICK_DEADBAND;
@@ -201,6 +205,17 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             if (target != null || follower.following() || follower.holding()) cancel();
             return aimDrive(forward, strafe, here, current.heading(), cell);
         }
+        if (avoid == null) avoid = TrussAvoid.forRobot();
+        if (!avoid.free(here)) {
+            // Just inside the margin or past the wall limit: back straight out, then plan as normal.
+            Point out = avoid.escape(here);
+            if (out == null) return manual("STOP: pose is inside the truss; drive out by hand or fix the pose");
+            if (target != null || follower.following() || follower.holding()) cancel();
+            remainingIn = here.distance(out);
+            directDrive(here, current.heading(), out, current.heading(), ESCAPE_POWER);
+            state = "ESCAPE: leaving the truss/wall margin";
+            return true;
+        }
         if (target == null || plannedCell != cell) {
             cancel();
             avoid = TrussAvoid.forRobot();
@@ -212,7 +227,6 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             segment = 1;
             startSegment(current);
         }
-        if (!avoid.free(here)) return manual("STOP: inside inflated keep-out or wall boundary");
         double distance = here.distance(target.point);
         remainingIn = distance;
         if (distance <= ShootingZone.TOLERANCE_IN) {
@@ -240,7 +254,17 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             follower.stop();
             segment++;
             startSegment(current);
-        } else if (!follower.following() && !follower.holding()) return manual("STOP: follower ended outside zone");
+        } else if (!follower.following() || (follower.holding() && distance < FINAL_APPROACH_IN)) {
+            // The follower calls the path finished a few inches short. Stopping here made the robot sit still with
+            // the trigger held, so close the last gap with a plain proportional drive.
+            // Only when the straight line is short and clear; from further away a straight line could cross the truss.
+            if (distance > 3 * FINAL_APPROACH_IN || !avoid.clear(here, target.point))
+                return manual("REPLAN: follower stopped early");
+            if (follower.following() || follower.holding()) follower.stop();
+            directDrive(here, current.heading(), target.point, shot == null ? target.heading : shot.heading, cap());
+            state = "FINAL APPROACH";
+            return true;
+        }
         follower.update();
         state = curveRoute.continuous ? "PATH continuous curve/line" : "PATH fallback segment " + segment + "/" + (target.route.size()-1);
         return true;
@@ -302,6 +326,20 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         return true;
     }
     /** Full power far away, then an exponential ease-off into the target so it arrives without slamming. */
+    /** Field-relative proportional drive straight at a point, used where the path follower is not. */
+    private void directDrive(Point here, double heading, Point goal, double desiredHeading, double maxPower) {
+        double dx = goal.x - here.x, dy = goal.y - here.y, dist = Math.hypot(dx, dy);
+        double speed = dist < 0.3 ? 0 : Math.max(DIRECT_MIN_POWER, Math.min(maxPower, DIRECT_P * dist));
+        double ux = dist < 1e-6 ? 0 : dx / dist, uy = dist < 1e-6 ? 0 : dy / dist;
+        // Pedro heading is counterclockwise from +x, so robot forward is (cos h, sin h) and robot left is (-sin h, cos h).
+        double forward = speed * (ux * Math.cos(heading) + uy * Math.sin(heading));
+        double strafe = -speed * (-ux * Math.sin(heading) + uy * Math.cos(heading));
+        double error = Math.atan2(Math.sin(desiredHeading - heading), Math.cos(desiredHeading - heading));
+        double turn = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : Math.max(-0.5, Math.min(0.5, -HEADING_P * error));
+        double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
+        motors[0].setPower((forward + strafe + turn) / scale); motors[1].setPower((forward - strafe - turn) / scale);
+        motors[2].setPower((forward - strafe + turn) / scale); motors[3].setPower((forward + strafe - turn) / scale);
+    }
     private double cap() {
         double top = Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(1.0, FOLLOW_POWER_CAP)) : 0;
         if (!Double.isFinite(remainingIn)) return top;

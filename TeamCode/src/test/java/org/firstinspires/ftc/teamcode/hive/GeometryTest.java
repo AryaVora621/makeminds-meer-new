@@ -104,6 +104,24 @@ public class GeometryTest {
         }
         assertNull(ShootingZone.aimPoint(Alliance.RED,Cell.UNKNOWN));
     }
+    @Test public void escapeLeadsOutOfTheMarginButNotOutOfTheTruss() {
+        TrussAvoid avoid = TrussAvoid.forRobot();
+        // Two inches inside the inflated box on the audience side: pushed back out through the same edge.
+        Point inside = new Point(60, avoid.minY + 2);
+        assertFalse(avoid.free(inside));
+        Point out = avoid.escape(inside);
+        assertNotNull(out);
+        assertTrue(avoid.free(out));
+        assertEquals(60, out.x, 1e-9);
+        assertTrue(out.y < avoid.minY);
+        // Past the wall limit: pulled back inside it.
+        Point wall = avoid.escape(new Point(56, 4));
+        assertNotNull(wall);
+        assertTrue(avoid.free(wall));
+        // Centre of the truss cannot be a real robot position.
+        assertNull(avoid.escape(new Point(72, 72)));
+        assertFalse(avoid.plan(out, new Point(56, 8)).isEmpty());
+    }
     @Test public void driverAlwaysWinsAndMustReleaseToRearm() {
         DriverOverride driver=new DriverOverride();
         assertTrue(driver.engaged(true,.1,0,0,0,0));
