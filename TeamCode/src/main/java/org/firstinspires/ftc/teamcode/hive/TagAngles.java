@@ -9,6 +9,7 @@ public final class TagAngles {
     public static double SCORE_MARGIN_IN = 2, FACING_MARGIN_IN = 0.1;
     public static int DEBOUNCE_FRAMES = 3;
     public static boolean TIP_INFERENCE_ENABLED = true;
+    public static boolean PITCH_TRIM_ENABLED = true;
     public static double TIP_INFER_S = 0.6;
     public static double FOV_MARGIN_DEG = 3, MAX_VIEW_RANGE_IN = 90;
     public static final double HORIZONTAL_FOV_DEG = 54.5, VERTICAL_FOV_DEG = 42;
@@ -20,17 +21,20 @@ public final class TagAngles {
     public static final class Hypothesis {
         public final Cell cell;
         public final boolean possible;
-        public final double x, y, score;
+        public final double x, y, heading, score, rms, baseline, pitchTrim;
+        public final int tags;
         public final String reason;
         public final List<Relocalizer.Observation> positions;
         private Hypothesis(Cell c, boolean ok, double x, double y, double score, String reason,
-                           List<Relocalizer.Observation> positions) {
+                           List<Relocalizer.Observation> positions, double heading, double baseline, double trim) {
             cell = c; possible = ok; this.x = x; this.y = y; this.score = score;
             this.reason = reason; this.positions = positions;
+            this.heading = heading; this.rms = score; this.baseline = baseline;
+            this.pitchTrim = trim; this.tags = positions.size();
         }
     }
     private static Hypothesis no(Cell c, String why) {
-        return new Hypothesis(c, false, 0, 0, Double.POSITIVE_INFINITY, why, Collections.emptyList());
+        return new Hypothesis(c, false, 0, 0, Double.POSITIVE_INFINITY, why, Collections.emptyList(), Double.NaN, 0, 0);
     }
     public static TagMap.Entry entry(int id, Alliance alliance) {
         for (TagMap.Entry e : TagMap.TAGS) if (e.id == id && e.alliance == alliance) return e;
@@ -41,17 +45,28 @@ public final class TagAngles {
         double z = c == Cell.AUDIENCE ? e.audienceZ : e.farZ;
         return e.normalY(c) * (cameraY - y) + TagMap.NORMAL_Z * (HiveCellDetector.CAMERA_HEIGHT_IN - z) > FACING_MARGIN_IN;
     }
-    private static double median(List<Double> values) {
-        List<Double> a = new ArrayList<>(values); Collections.sort(a);
-        return (a.get((a.size()-1)/2) + a.get(a.size()/2)) / 2;
-    }
     public static Hypothesis solve(List<Observation> obs, Alliance alliance, Cell c, Point odometry, double h) {
-        if (c == Cell.UNKNOWN || odometry == null || !odometry.finite() || !Double.isFinite(h)
-                || !RobotGeometry.ready()) return no(c, "Invalid pose/state");
-        List<Double> xs = new ArrayList<>(), ys = new ArrayList<>();
+        if (c == null || c == Cell.UNKNOWN || alliance == null || !RobotGeometry.ready())
+            return no(c, "Invalid pose/state");
+        Set<Double> heights = new HashSet<>();
+        if (obs != null) for (Observation o : obs) {
+            if (o == null) return no(c, "Invalid angles");
+            TagMap.Entry e = entry(o.id, alliance);
+            if (e != null) heights.add(c == Cell.AUDIENCE ? e.audienceZ : e.farZ);
+        }
+        Hypothesis best = fit(obs, alliance, c, 0);
+        if (PITCH_TRIM_ENABLED && heights.size() > 1) for (int i = -12; i <= 12; i++) {
+            Hypothesis trial = fit(obs, alliance, c, i * 0.25);
+            if ((trial.possible && !best.possible)
+                    || (trial.possible == best.possible && trial.rms < best.rms - 1e-12)) best = trial;
+        }
+        return best;
+    }
+    private static Hypothesis fit(List<Observation> obs, Alliance alliance, Cell c, double trim) {
+        List<double[]> pairs = new ArrayList<>();
         List<Relocalizer.Observation> positions = new ArrayList<>();
         Set<Integer> ids = new HashSet<>();
-        double pitch = Math.toRadians(HiveCellDetector.CAMERA_PITCH_DEG);
+        double pitch = Math.toRadians(HiveCellDetector.CAMERA_PITCH_DEG + trim);
         if (obs != null) for (Observation o : obs) {
             TagMap.Entry e = entry(o.id, alliance);
             if (e == null) continue;
@@ -65,23 +80,36 @@ public final class TagAngles {
             if (!Double.isFinite(scale) || scale <= 0) return no(c, "Ray behind camera");
             double forward = scale * (Math.cos(pitch) - up * Math.sin(pitch)) + RobotGeometry.cameraForwardIn();
             double left = -right * scale + RobotGeometry.cameraLeftIn();
-            double x = (c == Cell.AUDIENCE ? e.audienceX : e.farX) - forward * Math.cos(h) + left * Math.sin(h);
-            double y = (c == Cell.AUDIENCE ? e.audienceY : e.farY) - forward * Math.sin(h) - left * Math.cos(h);
-            double cameraY = y + RobotGeometry.cameraForwardIn() * Math.sin(h) + RobotGeometry.cameraLeftIn() * Math.cos(h);
-            if (!Double.isFinite(x) || !Double.isFinite(y) || !facing(e, c, cameraY)) return no(c, "Back of tag");
-            xs.add(x); ys.add(y);
+            pairs.add(new double[]{forward, left, c == Cell.AUDIENCE ? e.audienceX : e.farX,
+                    c == Cell.AUDIENCE ? e.audienceY : e.farY});
             positions.add(new Relocalizer.Observation(o.id, right * scale, -up * scale, scale));
         }
-        if (xs.isEmpty()) return no(c, "No alliance tags");
-        double x = median(xs), y = median(ys), spread = 0;
-        for (int i = 0; i < xs.size(); i++) spread = Math.max(spread, Math.hypot(xs.get(i)-x, ys.get(i)-y));
-        for (Observation o : obs) {
-            TagMap.Entry e = entry(o.id, alliance);
-            if (e != null && !facing(e, c, y + RobotGeometry.cameraForwardIn()*Math.sin(h) + RobotGeometry.cameraLeftIn()*Math.cos(h)))
-                return no(c, "Median sees back of tag");
+        int n = pairs.size();
+        if (n < 2) return no(c, "Too few tags");
+        double vf = 0, vl = 0, fx = 0, fy = 0;
+        for (double[] v : pairs) { vf += v[0]/n; vl += v[1]/n; fx += v[2]/n; fy += v[3]/n; }
+        double dot = 0, cross = 0, baseline = 0;
+        for (double[] v : pairs) {
+            dot += (v[0]-vf)*(v[2]-fx) + (v[1]-vl)*(v[3]-fy);
+            cross += (v[0]-vf)*(v[3]-fy) - (v[1]-vl)*(v[2]-fx);
+            for (double[] w : pairs) baseline = Math.max(baseline, Math.hypot(v[2]-w[2],v[3]-w[3]));
         }
-        return new Hypothesis(c, true, x, y, spread + Math.hypot(x-odometry.x, y-odometry.y),
-                String.format(java.util.Locale.US, "spread %.1f, odom %.1f", spread, Math.hypot(x-odometry.x, y-odometry.y)), positions);
+        if (Math.hypot(dot,cross) < 1e-9) return no(c, "Degenerate baseline");
+        // CCW heading maps robot forward/left into field x/y, without scale or odometry.
+        double h = Math.atan2(cross,dot), co = Math.cos(h), si = Math.sin(h);
+        double x = fx-co*vf+si*vl, y = fy-si*vf-co*vl, squared = 0;
+        double cameraY = y + RobotGeometry.cameraForwardIn()*si + RobotGeometry.cameraLeftIn()*co;
+        boolean frontFacing = true;
+        for (int i = 0; i < n; i++) {
+            double[] v = pairs.get(i);
+            squared += Math.pow(x+co*v[0]-si*v[1]-v[2],2) + Math.pow(y+si*v[0]+co*v[1]-v[3],2);
+            if (!facing(entry(positions.get(i).id,alliance),c,cameraY)) frontFacing = false;
+        }
+        double rms = Math.sqrt(squared/n);
+        if (!Double.isFinite(rms)) return no(c, "Invalid fit");
+        return new Hypothesis(c, frontFacing, x, y, rms,
+                (frontFacing ? "" : "Back of tag; ") + String.format(java.util.Locale.US, "RMS %.2f pose (%.2f, %.2f, %.2f deg) trim %+.2f deg",
+                        rms,x,y,Math.toDegrees(h),trim), positions, h, baseline, trim);
     }
     public static int expectedVisible(Alliance alliance, Cell c, Point robot, double h) {
         if (c == Cell.UNKNOWN || robot == null || !robot.finite() || !Double.isFinite(h)) return 0;

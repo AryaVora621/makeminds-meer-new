@@ -29,7 +29,7 @@ public class ReworkTest {
             TagAngles.Hypothesis solution=TagAngles.solve(obs,a,c,new Point(robot.x+3,robot.y-2),h);
             assertTrue(solution.reason,solution.possible);
             assertEquals(robot.x,solution.x,1e-8); assertEquals(robot.y,solution.y,1e-8);
-            Relocalizer.Fix fix=Relocalizer.solve(solution.positions,a,c,robot.x+3,robot.y-2,h);
+            Relocalizer.Fix fix=Relocalizer.solve(solution,robot.x+3,robot.y-2,h);
             assertTrue(fix.reason,fix.valid);
             TagAngles d=new TagAngles();
             for(int i=0;i<TagAngles.DEBOUNCE_FRAMES;i++) d.update(obs,a,new Point(robot.x+3,robot.y-2),h,i,i*.02);

@@ -7,13 +7,16 @@ import java.util.List;
 import java.util.Set;
 import org.firstinspires.ftc.teamcode.hive.HiveCellDetector.Cell;
 
-/** Translation-only fixes: Pinpoint remains the heading authority. */
+/** Preserve trusted Pinpoint heading; recover lost odometry only from a strong tag pose. */
 public final class Relocalizer {
     public static int MIN_TAGS = 2;
     public static double MAX_SPREAD_IN = 3;
     public static double HEIGHT_TOLERANCE_IN = 3;
     public static double MAX_JUMP_IN = 24;
     public static int STABLE_FRAMES = 3;
+    public static double HEADING_TRUST_DEG = 10, FULL_RESET_RMS_IN = 2.5;
+    public static double FULL_RESET_BASELINE_IN = 8;
+    public static int FULL_RESET_FRAMES = 6;
     public static double STABLE_DISTANCE_IN = 2;
     public static double MAX_SPEED_IN_S = 1;
     public static double MAX_TURN_RAD_S = Math.toRadians(5);
@@ -27,16 +30,43 @@ public final class Relocalizer {
     }
     public static final class Fix {
         public final boolean valid;
-        public final double x, y, jump;
+        public final double x, y, jump, heading, tagHeading, headingJump;
+        public final boolean fullReset;
         public final int tags;
         public final String reason;
         private Fix(boolean valid, double x, double y, double jump, int tags, String reason) {
             this.valid = valid; this.x = x; this.y = y; this.jump = jump;
             this.tags = tags; this.reason = reason;
+            this.heading = this.tagHeading = this.headingJump = Double.NaN; this.fullReset = false;
+        }
+        private Fix(TagAngles.Hypothesis pose, double jump, double headingJump, double odomHeading, boolean full) {
+            valid = true; x = pose.x; y = pose.y; tags = pose.tags; this.jump = jump;
+            tagHeading = pose.heading; heading = full ? pose.heading : odomHeading;
+            this.headingJump = headingJump; fullReset = full;
+            reason = full ? "FULL RESET from tags" : "XY correction (Pinpoint heading)";
         }
     }
     private static Fix refuse(String reason, int tags) {
         return new Fix(false, Double.NaN, Double.NaN, 0, tags, reason);
+    }
+    public static Fix solve(TagAngles.Hypothesis pose, double currentX, double currentY, double heading) {
+        if (pose == null || !pose.possible) return refuse(pose == null ? "No tag pose" : pose.reason, 0);
+        if (!finite(currentX,currentY,heading,pose.x,pose.y,pose.heading)) return refuse("Invalid pose/mount",pose.tags);
+        if (pose.tags < MIN_TAGS) return refuse("Too few tags",pose.tags);
+        if (pose.x < 0 || pose.y < 0 || pose.x > FieldConstants.FIELD_SIZE_IN || pose.y > FieldConstants.FIELD_SIZE_IN)
+            return refuse("Outside field",pose.tags);
+        double jump = Math.hypot(pose.x-currentX,pose.y-currentY);
+        double headingJump = Math.abs(angleDifference(pose.heading,heading));
+        boolean full = jump > MAX_JUMP_IN || headingJump > Math.toRadians(HEADING_TRUST_DEG);
+        if (full) {
+            if (pose.tags < 3) return refuse("Full reset needs >= 3 tags",pose.tags);
+            if (pose.baseline < FULL_RESET_BASELINE_IN) return refuse("Full reset baseline too short",pose.tags);
+            if (pose.rms > FULL_RESET_RMS_IN) return refuse("Full reset RMS too high",pose.tags);
+        } else if (pose.rms > MAX_SPREAD_IN) return refuse("Tag RMS too high",pose.tags);
+        return new Fix(pose,jump,headingJump,heading,full);
+    }
+    private static double angleDifference(double a, double b) {
+        return Math.atan2(Math.sin(a-b),Math.cos(a-b));
     }
     public static Fix solve(List<Observation> observations, Alliance alliance, Cell up,
                             double currentX, double currentY, double heading) {
@@ -105,12 +135,17 @@ public final class Relocalizer {
         if (cell != lastCell) { stable.clear(); lastCell = cell; }
         if (hasFrame && lastFrame == frame) return false;
         lastFrame = frame; hasFrame = true;
-        for (Fix previous : stable) if (Math.hypot(previous.x-fix.x, previous.y-fix.y) > STABLE_DISTANCE_IN) {
+        for (Fix previous : stable) if (previous.fullReset != fix.fullReset
+                || Math.hypot(previous.x-fix.x, previous.y-fix.y) > STABLE_DISTANCE_IN
+                || (Double.isFinite(fix.tagHeading) && Math.abs(angleDifference(previous.tagHeading,fix.tagHeading)) > Math.toRadians(HEADING_TRUST_DEG))) {
             stable.clear(); break;
         }
         stable.add(fix);
-        status = "Stable " + stable.size() + "/" + STABLE_FRAMES + " (" + fix.tags + " tags)";
-        if (stable.size() < STABLE_FRAMES) return false;
+        int required = fix.fullReset ? FULL_RESET_FRAMES : STABLE_FRAMES;
+        status = fix.reason + ": Stable " + stable.size() + "/" + required + " (" + fix.tags + " tags)";
+        if (stable.size() < required) return false;
+        status = String.format(java.util.Locale.US, "%s jump %.2f in / %.2f deg",
+                fix.reason, fix.jump, Math.toDegrees(fix.headingJump));
         stable.clear();
         return true;
     }

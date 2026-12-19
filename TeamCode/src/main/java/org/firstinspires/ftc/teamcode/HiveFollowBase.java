@@ -253,16 +253,18 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
             Cell cell = angleDetector.latched();
             TagAngles.Hypothesis hypothesis = angleDetector.winner;
             if (hypothesis == null || hypothesis.cell != cell) { relocalizer.reset("No stable winning angle hypothesis"); return; }
-            Relocalizer.Fix fix = Relocalizer.solve(hypothesis.positions, alliance(), cell,
+            Relocalizer.Fix fix = Relocalizer.solve(hypothesis,
                     current.x(), current.y(), current.heading());
             if (relocalizer.ready(fix, camera.frameId, cell, speed, turn,
                     !follower.following() && !follower.holding())) {
-                follower.setPose(pose(new Point(fix.x, fix.y), current.heading()));
+                follower.setPose(pose(new Point(fix.x, fix.y), fix.heading));
+                curveRoute = null;
                 target = null;
                 plannedCell = Cell.UNKNOWN;
-                previousOdometry = pose(new Point(fix.x, fix.y), current.heading());
+                previousOdometry = pose(new Point(fix.x, fix.y), fix.heading);
                 lastRelocalization = String.format(java.util.Locale.US,
-                        "Fix %.2f %.2f, %d tags, moved %.2f in", fix.x, fix.y, fix.tags, fix.jump);
+                        "%s %.2f %.2f heading %.2f deg, %d tags, jump %.2f in / %.2f deg",
+                        fix.reason, fix.x, fix.y, Math.toDegrees(fix.heading), fix.tags, fix.jump, Math.toDegrees(fix.headingJump));
             }
         } catch (Exception e) {
             // Vision failure must never disable the existing driver or follow controls.

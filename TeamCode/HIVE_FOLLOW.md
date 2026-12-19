@@ -140,7 +140,17 @@ LEFT TRIGGER above 0.5 is the only assist control. With translation sticks neutr
 
 A new TAGS or TIP INFERRED latch, or dpad override, immediately changes the aim and replaces an active route on the next loop. FAR uses the far-wall shot and AUDIENCE the audience-wall shot. Default remains AUDIENCE. A missing camera does not block odometry-based assist.
 
-### Tag-angle solution
+### Tag-only full pose recovery (2026-12-19)
+
+This section supersedes the heading-dependent angle scoring and maximum-jump refusal below. Each height-intersected ray becomes a robot forward/left vector including the camera offset. A no-scale 2D least-squares rigid fit solves field x, y and CCW heading together, with at least two distinct tags. The score is RMS field residual only, independent of odometry. The two hypotheses retain facing and positive-intersection checks and the 2 inch winning margin, three-distinct-frame latch and tip inference.
+
+`TagAngles.PITCH_TRIM_ENABLED=true` searches [-3,+3] degrees in 0.25 degree steps only when two tag heights are observed. Single-height observations keep the configured pitch. `HiveCellDetector.CAMERA_PITCH_DEG` remains 24. Telemetry reports both fits, RMS, heading and trim, including a facing rejection when a fit is geometrically invalid.
+
+Within 24 inches and `HEADING_TRUST_DEG=10` of odometry, apply x/y only and retain Pinpoint heading after `STABLE_FRAMES=3`. Beyond either threshold, a full pose reset requires at least three tags, `FULL_RESET_BASELINE_IN=8`, `FULL_RESET_RMS_IN=2.5` and `FULL_RESET_FRAMES=6` distinct agreeing exposures. Pairwise stability requires positions within 2 inches and headings within 10 degrees. Motion, active following/holding, stale frames and outside-field positions still refuse fixes. Every applied fix clears the route. Telemetry says `FULL RESET from tags` with position and heading jumps, or reports the refusal/stability reason.
+
+Recorded RED pipeline-8 frame: 36 (tx=0.1, ty=11.3), 33 (-6.7,-8.4), 32 (-3.9,-8.4), 30 (3.0,-8.4), in degrees. Even with odometry (9,97,180 degrees), AUDIENCE fits (62.26,8.47,90.27 degrees), trim +1.25 degrees, RMS 0.07 inches and baseline 26.39 inches. FAR fails facing. `TagPoseTest` checks this frame and full-reset debounce, synthetic both-alliance/both-state heading recovery, preservation of trusted heading, and short two-tag baseline refusal. Physical calibration and full-heading reset behavior on the robot remain unverified.
+
+### Historical heading-dependent tag-angle solution
 
 The primary detector needs only tag ID, tx and ty, not Full 3D. Camera ray is (tan(tx), tan(ty), 1) with image-up positive. Rotate by the 24 degree upward pitch, intersect the state-specific tag height above the 13.07 inch lens, then subtract the rotated camera offset to recover robot x/y. Heading always comes from Pinpoint. Both state hypotheses must have positive ray scale and every alliance tag must face the camera. Tag normals are (0,-0.5,-0.866) for AUDIENCE and (0,+0.5,-0.866) for FAR. Other-alliance IDs are ignored.
 
