@@ -54,6 +54,10 @@ public class GamepadAntiDrive extends LinearOpMode {
     static final double GATE_OPEN_PAUSE_S = 0.5;     // how long, seconds (0 = no pause)
     static final double GATE_OPEN_PAUSE_POWER = 0.0; // intake/transfer power during the pause (0 = stopped)
 
+    protected void initializeDriveAssist() {}
+    protected boolean driveAssist(double forward, double strafe, double turn) { return false; }
+    protected void stopDriveAssist() {}
+
     @Override
     public void runOpMode() {
         DcMotor frontLeft = driveMotor(HardwareNames.FRONT_LEFT, FRONT_LEFT_DIRECTION);
@@ -82,6 +86,7 @@ public class GamepadAntiDrive extends LinearOpMode {
         boolean gateWasOpen = false;
         ElapsedTime gateOpenTimer = new ElapsedTime();
 
+        initializeDriveAssist();
         telemetry.addLine("Ready. Outtake starts ON at PLAY.");
         telemetry.update();
 
@@ -92,10 +97,12 @@ public class GamepadAntiDrive extends LinearOpMode {
             double strafe = gamepad1.left_stick_x;   // + = right
             double turn = gamepad1.right_stick_x;    // + = clockwise
             double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
-            frontLeft.setPower((forward + strafe + turn) / scale);
-            frontRight.setPower((forward - strafe - turn) / scale);
-            backLeft.setPower((forward - strafe + turn) / scale);
-            backRight.setPower((forward + strafe - turn) / scale);
+            if (!driveAssist(forward, strafe, turn)) {
+                frontLeft.setPower((forward + strafe + turn) / scale);
+                frontRight.setPower((forward - strafe - turn) / scale);
+                backLeft.setPower((forward - strafe + turn) / scale);
+                backRight.setPower((forward + strafe - turn) / scale);
+            }
 
             boolean rightBumper = gamepad1.right_bumper;
             boolean leftBumper = gamepad1.left_bumper;
@@ -147,6 +154,7 @@ public class GamepadAntiDrive extends LinearOpMode {
             telemetry.update();
         }
 
+        stopDriveAssist();
         frontLeft.setPower(0);
         frontRight.setPower(0);
         backLeft.setPower(0);

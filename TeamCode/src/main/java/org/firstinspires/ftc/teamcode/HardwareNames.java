@@ -18,4 +18,5 @@ public final class HardwareNames {
 
     // Servos (not yet confirmed on the robot)
     public static final String GATE_SERVO = "gate";
+    public static final String LIMELIGHT = "limelight"; // Configuration name unconfirmed.
 }

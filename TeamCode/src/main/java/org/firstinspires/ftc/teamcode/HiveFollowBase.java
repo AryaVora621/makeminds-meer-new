@@ -1,0 +1,181 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.pedropathing.api.Paths;
+import com.pedropathing.api.PoseFactory;
+import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Pose;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import org.firstinspires.ftc.teamcode.hive.*;
+import org.firstinspires.ftc.teamcode.hive.FieldConstants.Point;
+import org.firstinspires.ftc.teamcode.hive.HiveCellDetector.Cell;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
+
+/** Mechanism control remains inherited from GamepadAntiDrive, including its driver-only gate. */
+public abstract class HiveFollowBase extends GamepadAntiDrive {
+    public static boolean GEOMETRY_VERIFIED = false;
+    public static double FOLLOW_POWER_CAP = 0.20;
+    public static double STICK_DEADBAND = 0.10;
+    public static double HEADING_P = 0.8;
+    public static double HEADING_TOLERANCE_RAD = Math.toRadians(2);
+    public static double WAYPOINT_TOLERANCE_IN = 0.25;
+    public static double PATH_TIMEOUT_S = 20;
+    // Deliberate staging locations, not the too-close-to-wall autonomous start.
+    public static double RED_START_X = 59.25, RED_START_Y = 20, RED_START_HEADING_DEG = 90;
+    public static double BLUE_START_X = 84.75, BLUE_START_Y = 124, BLUE_START_HEADING_DEG = 270;
+    protected abstract Alliance alliance();
+    @Override public void runOpMode() {
+        try { super.runOpMode(); }
+        finally {
+            try { stopDriveAssist(); }
+            finally { if (motors != null) for (DcMotor motor : motors) motor.setPower(0); }
+        }
+    }
+    private final HiveCellDetector detector = new HiveCellDetector();
+    private final DriverOverride driver = new DriverOverride();
+    private HiveCamera camera;
+    private Follower follower;
+    private DcMotor[] motors;
+    private Cell override = Cell.UNKNOWN, plannedCell = Cell.UNKNOWN;
+    private ShootingZone.Target target;
+    private TrussAvoid avoid;
+    private int segment;
+    private boolean zeroWasDown, failed;
+    private long segmentStarted;
+    private String state = "INIT";
+
+    private Pose pose(Point point, double heading) { return PoseFactory.degrees().of(point.x, point.y, Math.toDegrees(heading)); }
+    private Pose stagingPose() {
+        return alliance() == Alliance.RED
+                ? PoseFactory.degrees().of(RED_START_X, RED_START_Y, RED_START_HEADING_DEG)
+                : PoseFactory.degrees().of(BLUE_START_X, BLUE_START_Y, BLUE_START_HEADING_DEG);
+    }
+    @Override protected void initializeDriveAssist() {
+        camera = HiveCamera.tryCreate(hardwareMap);
+        motors = new DcMotor[]{hardwareMap.get(DcMotor.class, HardwareNames.FRONT_LEFT),
+                hardwareMap.get(DcMotor.class, HardwareNames.FRONT_RIGHT),
+                hardwareMap.get(DcMotor.class, HardwareNames.BACK_LEFT), hardwareMap.get(DcMotor.class, HardwareNames.BACK_RIGHT)};
+        try {
+            Follower configured = Constants.create(hardwareMap);
+            follower = new Follower(configured.localizer,
+                    new CappedDrivetrain(configured.drivetrain, this::cap), configured.algorithm());
+            follower.setPose(stagingPose());
+        } catch (Exception e) {
+            failed = true;
+            state = "FOLLOW DISABLED: Pinpoint/follower init failed";
+        }
+        // Follower creation must not change the legacy manual drive configuration.
+        motors[0].setDirection(FRONT_LEFT_DIRECTION); motors[1].setDirection(FRONT_RIGHT_DIRECTION);
+        motors[2].setDirection(BACK_LEFT_DIRECTION); motors[3].setDirection(BACK_RIGHT_DIRECTION);
+        for (DcMotor motor : motors) {
+            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        }
+        telemetry.addLine("Hold A: follow. Dpad up/down: FAR/AUDIENCE; left: AUTO. Y: staging re-zero.");
+        telemetry.addLine("Follow locked until CAD tracking point, yaw and field geometry are verified.");
+    }
+
+    private void cancel() {
+        if (follower != null) follower.stop();
+        target = null;
+        plannedCell = Cell.UNKNOWN;
+    }
+    private boolean manual(String reason) { cancel(); state = reason; return false; }
+
+    @Override protected boolean driveAssist(double forward, double strafe, double turn) {
+        boolean ownsDrive = false;
+        try { ownsDrive = updateAssist(forward, strafe, turn); }
+        catch (Exception e) {
+            failed = true;
+            state = "FOLLOW FAULT: " + e.getClass().getSimpleName();
+            try { cancel(); } catch (Exception ignored) {}
+        }
+        telemetry.addData("Hive alliance", alliance());
+        telemetry.addData("UP cell", "%s (%s)", override == Cell.UNKNOWN ? detector.latched() : override,
+                override == Cell.UNKNOWN ? "AUTO" : "OVERRIDE");
+        telemetry.addData("Detector", detector.status());
+        telemetry.addData("Tags seen", camera == null ? "camera missing" : camera.tagsSeen);
+        telemetry.addData("Follow", state);
+        if (follower != null && !failed) {
+            Pose p = follower.pose();
+            telemetry.addData("Hive pose", "%.1f %.1f %.1f deg", p.x(), p.y(), Math.toDegrees(p.heading()));
+            telemetry.addData("Target", target == null ? "none" : target.point);
+            telemetry.addData("Distance to zone", target == null ? "n/a" : new Point(p.x(), p.y()).distance(target.point));
+        }
+        return ownsDrive;
+    }
+
+    private boolean updateAssist(double forward, double strafe, double turn) {
+        if (camera != null) camera.update(detector, alliance());
+        if (gamepad1.dpad_up) override = Cell.FAR;
+        else if (gamepad1.dpad_down) override = Cell.AUDIENCE;
+        else if (gamepad1.dpad_left) override = Cell.UNKNOWN;
+        boolean engaged = driver.engaged(gamepad1.a, STICK_DEADBAND, forward, strafe, turn, gamepad1.right_stick_y);
+        boolean zero = gamepad1.y;
+        boolean rezero = zero && !zeroWasDown && !gamepad1.a
+                && Math.max(Math.abs(forward), Math.max(Math.abs(strafe), Math.abs(turn))) <= STICK_DEADBAND;
+        zeroWasDown = zero;
+        if (failed || follower == null) return manual("FOLLOW DISABLED: follower fault");
+        // Updating only localization during manual drive prevents the follower from writing drive power.
+        follower.localizer.update();
+        if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); }
+        if (!engaged) return manual("DRIVER (release A to re-arm after stick takeover)");
+        if (camera == null) return manual("FOLLOW DISABLED: limelight not configured");
+        if (!GEOMETRY_VERIFIED || !RobotGeometry.ready()) return manual("FOLLOW LOCKED: geometry PLACEHOLDERs");
+        Cell cell = override == Cell.UNKNOWN ? detector.latched() : override;
+        if (cell == Cell.UNKNOWN) return manual("UNKNOWN UP cell: waiting for 3D tags or override");
+        if (!camera.fresh && override == Cell.UNKNOWN) return manual("Camera stale: follow stopped; latch retained");
+        Pose current = follower.pose();
+        Point here = new Point(current.x(), current.y());
+        if (!here.finite() || !Double.isFinite(current.heading())) return manual("Invalid localization");
+        if (target == null || plannedCell != cell) {
+            cancel();
+            avoid = TrussAvoid.forRobot();
+            target = ShootingZone.nearest(alliance(), cell, here, ShootingZone.SHOT_DISTANCE_IN,
+                    RobotGeometry.shooterLeftIn(), avoid);
+            if (target == null) return manual("NO CLEAR ROUTE: drive manually into a clear staging area");
+            plannedCell = cell;
+            segment = 1;
+            startSegment(current);
+        }
+        if (!avoid.free(here)) return manual("STOP: inside inflated keep-out or wall boundary");
+        double distance = here.distance(target.point);
+        if (distance <= ShootingZone.TOLERANCE_IN) {
+            follower.stop();
+            double desired = ShootingZone.heading(here, ShootingZone.opening(alliance(), cell), RobotGeometry.shooterLeftIn());
+            double error = Math.atan2(Math.sin(desired-current.heading()), Math.cos(desired-current.heading()));
+            double power = Math.abs(error) < HEADING_TOLERANCE_RAD ? 0 : -HEADING_P * error;
+            power = Math.max(-cap(), Math.min(cap(), power));
+            motors[0].setPower(power); motors[1].setPower(-power);
+            motors[2].setPower(power); motors[3].setPower(-power);
+            state = "ZONE: heading only (no automatic feed)";
+            return true;
+        }
+        Point waypoint = target.route.get(segment);
+        if (!avoid.clear(here, waypoint)) return manual("STOP: remaining segment no longer clear");
+        if ((System.nanoTime()-segmentStarted)/1e9 > PATH_TIMEOUT_S) {
+            failed = true;
+            return manual("FOLLOW FAULT: segment timeout; restart OpMode");
+        }
+        if (here.distance(waypoint) <= WAYPOINT_TOLERANCE_IN && segment < target.route.size()-1) {
+            follower.stop();
+            segment++;
+            startSegment(current);
+        } else if (!follower.following() && !follower.holding()) startSegment(current);
+        follower.update();
+        state = "PATH segment " + segment + "/" + (target.route.size()-1);
+        return true;
+    }
+    private double cap() {
+        return Double.isFinite(FOLLOW_POWER_CAP) ? Math.max(0, Math.min(0.35, FOLLOW_POWER_CAP)) : 0;
+    }
+    private void startSegment(Pose current) {
+        Point endpoint = target.route.get(segment);
+        double h = ShootingZone.heading(endpoint, ShootingZone.opening(alliance(), plannedCell), RobotGeometry.shooterLeftIn());
+        Pose end = pose(endpoint, h);
+        follower.follow(Paths.line(current, end).linear(current, end));
+        segmentStarted = System.nanoTime();
+    }
+    @Override protected void stopDriveAssist() {
+        try { cancel(); } finally { if (camera != null) camera.stop(); }
+    }
+}

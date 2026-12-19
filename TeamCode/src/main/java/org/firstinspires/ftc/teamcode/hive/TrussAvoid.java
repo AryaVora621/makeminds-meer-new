@@ -1,0 +1,78 @@
+package org.firstinspires.ftc.teamcode.hive;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.firstinspires.ftc.teamcode.hive.FieldConstants.Point;
+
+/** Conservative whole-structure envelope includes the low rails, not just the four posts. */
+public final class TrussAvoid {
+    public static double MARGIN_IN = 3.0;
+    private static final double CORNER_CLEARANCE_IN = 0.5;
+    public final double minX, minY, maxX, maxY, wallMin, wallMax;
+
+    public TrussAvoid(double radius) {
+        if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("Invalid radius");
+        minX = 47.27 - radius; maxX = 96.73 + radius;
+        minY = 52.52 - radius; maxY = 91.48 + radius;
+        wallMin = 1.326 + radius; wallMax = 142.674 - radius;
+    }
+
+    public static TrussAvoid forRobot() {
+        return new TrussAvoid(Math.hypot(RobotGeometry.WIDTH_IN, RobotGeometry.LENGTH_IN) / 2
+                + RobotGeometry.TRACKING_TO_BODY_CENTER_IN + MARGIN_IN);
+    }
+
+    public boolean free(Point p) {
+        return p.finite() && p.x > wallMin && p.x < wallMax && p.y > wallMin && p.y < wallMax
+                && !(p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY);
+    }
+
+    /** Slab intersection treats touching an inflated obstacle as blocked. */
+    public boolean clear(Point a, Point b) {
+        if (!free(a) || !free(b)) return false;
+        double lo = 0, hi = 1;
+        double[] start = {a.x, a.y}, delta = {b.x - a.x, b.y - a.y};
+        double[] low = {minX, minY}, high = {maxX, maxY};
+        for (int axis = 0; axis < 2; axis++) {
+            if (Math.abs(delta[axis]) < 1e-12) {
+                if (start[axis] < low[axis] || start[axis] > high[axis]) return true;
+            } else {
+                double t1 = (low[axis] - start[axis]) / delta[axis];
+                double t2 = (high[axis] - start[axis]) / delta[axis];
+                lo = Math.max(lo, Math.min(t1, t2));
+                hi = Math.min(hi, Math.max(t1, t2));
+                if (lo > hi) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Result includes start and goal; an empty list means no proven-clear route. */
+    public List<Point> plan(Point start, Point goal) {
+        if (!free(start) || !free(goal)) return Collections.emptyList();
+        if (clear(start, goal)) return Arrays.asList(start, goal);
+        double e = CORNER_CLEARANCE_IN;
+        Point[] corners = {new Point(minX-e, minY-e), new Point(minX-e, maxY+e),
+                new Point(maxX+e, minY-e), new Point(maxX+e, maxY+e)};
+        List<Point> best = Collections.emptyList();
+        double length = Double.POSITIVE_INFINITY;
+        for (Point a : corners) {
+            if (!clear(start, a)) continue;
+            List<List<Point>> candidates = new ArrayList<>();
+            candidates.add(Arrays.asList(start, a, goal));
+            for (Point b : corners) if (a != b) candidates.add(Arrays.asList(start, a, b, goal));
+            for (List<Point> path : candidates) {
+                boolean valid = true;
+                double distance = 0;
+                for (int i = 1; i < path.size(); i++) {
+                    valid &= clear(path.get(i-1), path.get(i));
+                    distance += path.get(i-1).distance(path.get(i));
+                }
+                if (valid && distance < length) { best = path; length = distance; }
+            }
+        }
+        return best;
+    }
+}
