@@ -47,7 +47,9 @@ public class GeometryTest {
     }
     @Test public void insideObstacleWallsAndNonfiniteAreRefused() {
         TrussAvoid avoid = new TrussAvoid(14);
-        assertTrue(avoid.plan(new Point(72,72),new Point(59,20)).isEmpty());
+        // A corner post is never a legal start; the lane under the hive between the posts now is.
+        assertTrue(avoid.plan(new Point(50,57),new Point(59,20)).isEmpty());
+        assertFalse(avoid.plan(new Point(72,72),new Point(59,20)).isEmpty());
         // The proven shot pose (robot against the wall) must be legal; closer than the wall limit is refused.
         assertFalse(avoid.plan(new Point(56,8),new Point(59,20)).isEmpty());
         assertTrue(avoid.plan(new Point(56,5),new Point(59,20)).isEmpty());
@@ -119,8 +121,34 @@ public class GeometryTest {
         assertNotNull(wall);
         assertTrue(avoid.free(wall));
         // Centre of the truss cannot be a real robot position.
-        assertNull(avoid.escape(new Point(72, 72)));
+        assertNull(avoid.escape(new Point(50, 57)));
         assertFalse(avoid.plan(out, new Point(56, 8)).isEmpty());
+    }
+    @Test public void laneUnderTheHiveIsUsedAndStaysBetweenThePosts() {
+        TrussAvoid avoid = TrussAvoid.forRobot();
+        assertTrue(avoid.laneOpen());
+        // Robot half diagonal plus margin keeps the centre this far from the posts' inner faces (53.54 and 90.47).
+        assertTrue(avoid.laneMinX > 53.54 + 11 && avoid.laneMaxX < 90.47 - 11);
+        List<Point> through = avoid.plan(new Point(56, 8), new Point(56, 136));
+        assertEquals(4, through.size());
+        for (int i = 1; i < 3; i++) assertTrue(through.get(i).x >= avoid.laneMinX && through.get(i).x <= avoid.laneMaxX);
+        double length = 0;
+        for (int i = 1; i < through.size(); i++) {
+            assertTrue(avoid.clear(through.get(i-1), through.get(i)));
+            length += through.get(i-1).distance(through.get(i));
+        }
+        // Around the outside of the truss the same trip is over 140 in.
+        assertTrue(length < 136);
+        // Crossing a side rail is still blocked, lane or not.
+        assertFalse(avoid.clear(new Point(20, 72), new Point(72, 72)));
+        CurveRoute curve = CurveRoute.plan(through, avoid);
+        assertNotNull(curve);
+        assertTrue(curve.continuous);
+        boolean saved = TrussAvoid.CENTER_LANE_ENABLED;
+        try {
+            TrussAvoid.CENTER_LANE_ENABLED = false;
+            assertFalse(TrussAvoid.forRobot().free(new Point(72, 72)));
+        } finally { TrussAvoid.CENTER_LANE_ENABLED = saved; }
     }
     @Test public void driverAlwaysWinsAndMustReleaseToRearm() {
         DriverOverride driver=new DriverOverride();

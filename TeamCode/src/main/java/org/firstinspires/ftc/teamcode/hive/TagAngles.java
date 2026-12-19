@@ -7,10 +7,14 @@ import org.firstinspires.ftc.teamcode.hive.HiveCellDetector.Cell;
 /** State-dependent ray intersection, without requiring Limelight 3D poses. */
 public final class TagAngles {
     public static double SCORE_MARGIN_IN = 2, FACING_MARGIN_IN = 0.1;
-    public static int DEBOUNCE_FRAMES = 3;
+    // Robot run 2026-12-19: the UP cell sometimes flipped wrongly. More agreeing frames before a latch change, and
+    // no tip inference while the robot moves (at exposure 1476 the tags blur out when driving, which looked like a tip).
+    public static int DEBOUNCE_FRAMES = 6;
+    /** Set every loop by the OpMode: false while the robot is moving. */
+    public boolean inferenceAllowed = true;
     public static boolean TIP_INFERENCE_ENABLED = true;
     public static boolean PITCH_TRIM_ENABLED = true;
-    public static double TIP_INFER_S = 0.6;
+    public static double TIP_INFER_S = 1.0;
     public static double FOV_MARGIN_DEG = 3, MAX_VIEW_RANGE_IN = 90;
     public static final double HORIZONTAL_FOV_DEG = 54.5, VERTICAL_FOV_DEG = 42;
     public static final class Observation {
@@ -155,6 +159,9 @@ public final class TagAngles {
         if (seen > 0) {
             missingSince = Double.NaN;
             armed = winner != null && winner.cell == latched;
+        } else if (!inferenceAllowed) {
+            // Moving: keep the arming from the last good sighting, but do not count blurred-out frames as a tip.
+            missingSince = Double.NaN;
         } else if (TIP_INFERENCE_ENABLED && armed && expectedVisible(alliance,latched,robot,h) >= 2) {
             if (Double.isNaN(missingSince)) missingSince = now;
             if (now - missingSince >= TIP_INFER_S) {

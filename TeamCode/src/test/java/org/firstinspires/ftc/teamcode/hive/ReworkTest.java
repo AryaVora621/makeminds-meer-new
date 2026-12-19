@@ -58,9 +58,19 @@ public class ReworkTest {
         d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,10,1);
         d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,10,3);
         assertEquals(Cell.AUDIENCE,d.latched());
-        d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,11,1.59);
+        d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,11,1+TagAngles.TIP_INFER_S-0.01);
         assertEquals(Cell.AUDIENCE,d.latched());
-        d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,12,1.61);
+        // While the robot is moving, blurred-out tags must not count as a tip, however long they are gone.
+        TagAngles moving=latched(); moving.inferenceAllowed=false;
+        for(int i=10;i<40;i++) moving.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,i,i);
+        assertEquals(Cell.AUDIENCE,moving.latched());
+        // Once it stops, the same missing tags are counted from that moment.
+        moving.inferenceAllowed=true;
+        moving.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,40,40);
+        assertEquals(Cell.AUDIENCE,moving.latched());
+        moving.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,41,40+TagAngles.TIP_INFER_S+0.01);
+        assertEquals(Cell.FAR,moving.latched());
+        d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,12,1+TagAngles.TIP_INFER_S+0.01);
         assertEquals(Cell.FAR,d.latched()); assertEquals("TIP INFERRED",d.source);
         for(int i=13;i<30;i++) d.update(Collections.emptyList(),Alliance.RED,p,Math.PI/2,i,i);
         assertEquals(Cell.FAR,d.latched());

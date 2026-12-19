@@ -10,7 +10,7 @@ public final class CurveRoute {
     // hard time budget; the straight-leg route is the answer when the budget runs out.
     public static int SAMPLES = 120;
     public static double PUSH_STEP_IN = 4, MAX_PUSH_IN = 40;
-    public static double TIME_BUDGET_MS = 60;
+    public static double TIME_BUDGET_MS = 80;
     public final List<Point> points;
     public final boolean continuous;
     public final double length;
@@ -47,22 +47,25 @@ public final class CurveRoute {
             polyLength += polyline.get(i-1).distance(polyline.get(i));
         }
         if (polyline.size()==2) return new CurveRoute(polyline,true,polyLength);
-        CurveRoute best = null;
         long deadline = System.nanoTime() + (long) (TIME_BUDGET_MS * 1e6);
-        double cx=(avoid.minX+avoid.maxX)/2, cy=(avoid.minY+avoid.maxY)/2;
-        // Independent axis pushes let a curve bend around a corner without forcing its sampled arc through a wall.
-        for (double px=0;px<=MAX_PUSH_IN;px+=Math.max(0.5,PUSH_STEP_IN))
-            for (double py=0;py<=MAX_PUSH_IN;py+=Math.max(0.5,PUSH_STEP_IN)) {
-                if (System.nanoTime() > deadline) return best==null ? new CurveRoute(polyline,false,polyLength) : best;
-                List<Point> controls = new ArrayList<>(); controls.add(polyline.get(0));
-                for (int i=1;i<polyline.size()-1;i++) {
-                    Point p=polyline.get(i);
-                    controls.add(new Point(p.x+Math.signum(p.x-cx)*px,p.y+Math.signum(p.y-cy)*py));
+        double cy=(avoid.minY+avoid.maxY)/2;
+        double step=Math.max(0.5,PUSH_STEP_IN);
+        // Smallest push first and the first clear curve wins: it is the tightest one, and the search stays short.
+        // x is tried both ways because a lane route needs its controls pushed across the lane, a corner route outward.
+        for (double py=0;py<=MAX_PUSH_IN;py+=step)
+            for (double ax=0;ax<=MAX_PUSH_IN;ax+=step)
+                for (int sign=1;sign>=-1;sign-=2) {
+                    if (ax==0 && sign<0) continue;
+                    if (System.nanoTime() > deadline) return new CurveRoute(polyline,false,polyLength);
+                    List<Point> controls = new ArrayList<>(); controls.add(polyline.get(0));
+                    for (int i=1;i<polyline.size()-1;i++) {
+                        Point p=polyline.get(i);
+                        controls.add(new Point(p.x+sign*ax,p.y+Math.signum(p.y-cy)*py));
+                    }
+                    controls.add(polyline.get(polyline.size()-1));
+                    double length=clearLength(controls,avoid);
+                    if (Double.isFinite(length)) return new CurveRoute(controls,true,length);
                 }
-                controls.add(polyline.get(polyline.size()-1));
-                double length=clearLength(controls,avoid);
-                if (Double.isFinite(length) && (best==null || length<best.length)) best=new CurveRoute(controls,true,length);
-            }
-        return best==null ? new CurveRoute(polyline,false,polyLength) : best;
+        return new CurveRoute(polyline,false,polyLength);
     }
 }

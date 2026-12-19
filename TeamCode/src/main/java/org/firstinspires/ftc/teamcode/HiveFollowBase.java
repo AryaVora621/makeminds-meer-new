@@ -43,7 +43,12 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
     public static double AUTO_SHOOT_RPM_TOLERANCE = 75;
     private boolean autoShootReady;
     private double remainingIn = Double.POSITIVE_INFINITY;
-    public static double FOLLOW_POWER_CAP = 1.0;
+    // Owner 2026-12-19: save the battery. Assisted driving tops out at 75 percent, and the flywheel idles at
+    // 55 percent of shot speed unless a trigger is held or the robot is near its shot spot.
+    public static double FOLLOW_POWER_CAP = 0.75;
+    public static double IDLE_RPM_SCALE = 0.55, NEAR_SHOT_IN = 36;
+    public static double TIP_INFER_MAX_SPEED_IN_S = 4, TIP_INFER_MAX_TURN_DEG_S = 20;
+    private boolean nearShot;
     // Heading lock while the driver translates (shoot while moving): turn power per radian of error, a small
     // constant push so it does not stall just outside the tolerance, and a cap so the lock cannot starve translation.
     public static double AIM_P = 1.6, AIM_KS = 0.05, AIM_TURN_CAP = 0.7;
@@ -192,6 +197,12 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         follower.localizer.update();
         if (rezero) { cancel(); follower.setPose(stagingPose()); detector.reset(); angleDetector.reset(); }
         Pose observed = follower.pose();
+        com.pedropathing.math.Velocity speedNow = follower.localizer.velocity();
+        angleDetector.inferenceAllowed = Math.hypot(speedNow.vx, speedNow.vy) < TIP_INFER_MAX_SPEED_IN_S
+                && Math.abs(speedNow.omega) < Math.toRadians(TIP_INFER_MAX_TURN_DEG_S);
+        Cell nearCell = activeCell();
+        ShootingZone.Target nearSpot = ShootingZone.known(alliance(), nearCell);
+        nearShot = nearSpot != null && new Point(observed.x(), observed.y()).distance(nearSpot.point) < NEAR_SHOT_IN;
         if (camera != null && camera.fresh) angleDetector.update(camera.angles, alliance(),
                 new Point(observed.x(), observed.y()), observed.heading(), camera.frameId, System.nanoTime()/1e9);
         else angleDetector.stale();
@@ -387,8 +398,9 @@ public abstract class HiveFollowBase extends GamepadAntiDrive {
         segmentStarted = System.nanoTime();
     }
     @Override protected double shootRpm() {
-        return gamepad1.right_trigger > 0.5 && DYNAMIC_RPM && shot != null && !failed
-                ? ShotPhysics.rpmFor(shot.distance) : 2300;
+        boolean assist = gamepad1.right_trigger > 0.5, shooting = gamepad1.left_trigger > 0.5;
+        if (!assist && !shooting && !nearShot) return 2300 * IDLE_RPM_SCALE;
+        return assist && DYNAMIC_RPM && shot != null && !failed ? ShotPhysics.rpmFor(shot.distance) : 2300;
     }
     @Override protected void stopDriveAssist() {
         try { cancel(); } finally { if (camera != null) camera.stop(); }

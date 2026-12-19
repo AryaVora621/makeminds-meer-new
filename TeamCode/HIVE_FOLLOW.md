@@ -218,3 +218,15 @@ seconds on the Control Hub, and it could be re-run every loop. While it ran, not
 flywheel stayed at its last commanded power. Now: 121 pushes, 120 samples, a 60 ms budget (about 2 ms on the Mac),
 planning at most once per 0.3 s, and an "Assist loop" telemetry line with the worst recent loop time and the last
 planning time. If "recent worst" is above about 100 ms on the robot, tell the agent.
+
+## Battery saving, lane under the hive, steadier cell detection (2026-12-19, fifth robot run)
+
+- Flywheel idles at 55 percent of shot speed (`IDLE_RPM_SCALE`) unless a trigger is held or the robot is within
+  36 in of its shot spot (`NEAR_SHOT_IN`). Expect a short spin-up when a trigger is pressed far from the spot.
+- Assisted driving tops out at 75 percent power (`FOLLOW_POWER_CAP`). Manual stick driving is not limited.
+- The planner may now drive through the lane under the hive between the corner posts (`TrussAvoid.CENTER_LANE_ENABLED`):
+  robot centre x between about 65.8 and 78.2, entering from the audience or far side. The side rails still block
+  crossing left to right. Audience spot to far spot is about 131 in this way instead of about 143 in around.
+- UP cell: 6 agreeing frames before the latch changes (was 3); a tip is only inferred while the robot is nearly still
+  (under 4 in/s and 20 deg/s) and after 1.0 s without tags (was 0.6 s, moving or not).
+- Curve search: smallest push first, first clear curve wins, 80 ms budget.
